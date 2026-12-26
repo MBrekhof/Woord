@@ -212,6 +212,7 @@ namespace Woord
         /// <summary>Offers to save unsaved work. False means: keep the document open.</summary>
         bool ConfirmClose()
         {
+            chat?.Stop(); // or it could go on changing the document behind the question
             if (!richEditControl.Modified) return true;
             var answer = XtraMessageBox.Show(this, "Do you want to save your changes?", "Woord", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
             return answer == DialogResult.No || answer == DialogResult.Yes && richEditControl.SaveDocument();
@@ -221,7 +222,6 @@ namespace Woord
         {
             base.OnFormClosing(e);
             if (e.Cancel) return;
-            chat?.Stop(); // or it could go on changing the document behind the question
             e.Cancel = !ConfirmClose();
             if (!e.Cancel) busy?.Cancel();
         }

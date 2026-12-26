@@ -45,8 +45,7 @@ public static class PdfToDocumentConverter
             var content = ReadPage(document.Pages[i]);
             pages.Add(content);
             var visible = content.Characters - content.HiddenCharacters;
-            // A scan may come in strips, or with margins; then only a few words (a stamp) may stand beside it.
-            var scanned = content.Pictures.Sum(p => Share(p, content)) > (visible < 80 ? 0.7f : Full);
+            var scanned = IsSheet(content, visible);
             if (scanned && content.HiddenCharacters > visible) layered.Add(i);
             // A stamp or an envelope number on a scan is real text; it does not make the page a text page.
             else if (content.Characters == 0 ? content.Pictures.Count > 0 || content.HasUnreadable : scanned && visible < 200) scans.Add(i);
@@ -90,6 +89,20 @@ public static class PdfToDocumentConverter
     {
         var box = RectangleF.Intersect(picture.Box, new RectangleF(PointF.Empty, page.Size));
         return box.Width * box.Height / (page.Size.Width * page.Size.Height);
+    }
+
+    /// <summary>
+    /// Whether the pictures are a scanned sheet: one that fills the page, or strips without any white between them, which
+    /// two photos on a cover do have. A sheet may have margins when only a few words (a stamp) stand beside it.
+    /// </summary>
+    static bool IsSheet(PageContent page, int visible)
+    {
+        if (page.Pictures.Any(p => Share(p, page) > Full)) return true;
+        if (page.Pictures.Count == 0) return false;
+        var all = page.Pictures.Select(p => p.Box).Aggregate(RectangleF.Union);
+        var share = Share(new PictureAtom(all, Array.Empty<byte>()), page);
+        if (page.Pictures.Sum(p => Share(p, page)) < share * 0.99f) return false;
+        return share > Full || visible < 80 && all.Width > page.Size.Width * Full && all.Height > page.Size.Height * Full;
     }
 
     /// <summary>PDF space has its origin bottom-left; ours is top-left, after page rotation.</summary>
@@ -276,11 +289,13 @@ public static class PdfToDocumentConverter
     /// </summary>
     static Matrix3x2 FormPlacement(FormFragment form)
     {
-        static object? Get(object? o, string name) => o?.GetType()
-            .GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(o);
-        var element = typeof(FormFragment).GetProperty("FormElement", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(form);
-        return Get(Get(element, "GraphicsState"), "Transform") is DevExpress.Pdf.PdfTransformationMatrix m
-            ? new Matrix3x2((float)m.A, (float)m.B, (float)m.C, (float)m.D, (float)m.E, (float)m.F) : Placement(form);
+        const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var element = typeof(FormFragment).GetProperty("FormElement", Any)?.GetValue(form);
+        var state = element?.GetType().GetProperty("GraphicsState", Any)?.GetValue(element);
+        if (state?.GetType().GetProperty("Transform", Any) is not { } transform) return Placement(form);
+        return transform.GetValue(state) is DevExpress.Pdf.PdfTransformationMatrix m
+            ? new Matrix3x2((float)m.A, (float)m.B, (float)m.C, (float)m.D, (float)m.E, (float)m.F)
+            : Matrix3x2.Identity; // no matrix: the form is drawn in the coordinates of the page
     }
 
     static Matrix3x2 ToMatrix(DXMatrix m)
@@ -360,7 +375,7 @@ public static class PdfToDocumentConverter
         var (toPage, _) = Space(document.Pages[index]);
         var result = engine.RecognizePdfDocument(document, new PdfDocumentRecognitionOptions(), cancellation, [index]);
         var lines = result.PageResults.SelectMany(p => p.TextFragments).SelectMany(f => f.Lines)
-            .Select(l => (l.Text, Box: Bounds(l.Bounds, toPage), Doubtful: l.Confidence < 0.3f))
+            .Select(l => (l.Text, Box: Bounds(l.Bounds, toPage), Doubtful: l.Words.All(w => w.Confidence < 0.3f))) // the confidence of a line is that of its worst word
             // Real text on top of the scan is read a second time.
             .Where(l => PageContent.Count(l.Text) > 0 && !page.Text.Any(t => PageContent.Count(t.Text) > 0 && Middle(l.Box, t.Box)))
             .Select(l => (l.Text, l.Box, l.Doubtful, Size: SizeByWidth(l.Text, l.Box.Width))).ToList();

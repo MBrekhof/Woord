@@ -214,7 +214,7 @@ public static partial class PdfLayout
         foreach (var atom in line.Atoms)
         {
             // A bullet belongs to the text behind it, however wide the gap.
-            var bullet = current is { Atoms: [{ Text: var only }] } && only.Trim().Length <= 3 && ListMarker().IsMatch(only + " ") && atom.Box.X - current.Right < Math.Max(line.Size * 3, 40); // half an inch is a common indent
+            var bullet = current is { Atoms: [{ Text: var only }] } && only.Trim().Length <= 3 && ListMarker().IsMatch(only + " ") && atom.Box.X - current.Right < Math.Max(line.Size * 3, char.IsLetter(atom.Text.TrimStart().FirstOrDefault()) ? 40 : 0); // half an inch is a common indent, but a dash can also be an empty amount
             if (current == null || atom.Box.X - current.Right > limit && !bullet)
             {
                 if (current != null) yield return current;
@@ -268,10 +268,10 @@ public static partial class PdfLayout
                    from start in Enumerable.Range(0, rows.Count - size + 1)
                    select (start, size);
         var runs = new HashSet<(int Start, int Size)>();
-        foreach (var x in rows.Select(l => MathF.Round(l.Box.X) - 4).Distinct())
+        foreach (var x in rows.Select(l => l.Box.X).Distinct())
             for (int i = 0, start = 0; i <= rows.Count; i++)
             {
-                if (i < rows.Count && !(rows[i].Box.X < x && rows[i].Right > x)) continue;
+                if (i < rows.Count && !(rows[i].Box.X < x && rows[i].Right >= x - 8)) continue; // as FindGutter sees it
                 if (i - start >= 4 && i - start < rows.Count) runs.Add((start, i - start));
                 start = i + 1;
             }
@@ -359,14 +359,18 @@ public static partial class PdfLayout
             var b = columns.Skip(i + 1).SelectMany(c => c).ToList();
             if ((IsProse(a) || prose.Take(i + 1).All(p => p)) && (IsProse(b) || prose.Skip(i + 1).All(p => p))) return (gutters[i], true);
             if (Independent(a, b)) return (gutters[i], false);
-            if (prose[i] && i + 1 == gutters.Count && IsShortColumn(columns[i], b)) return (gutters[i], true);
+            if (i + 1 == gutters.Count && prose.Take(i + 1).All(p => p) && IsShortColumn(columns[i], b)) return (gutters[i], true);
         }
         return null;
     }
 
-    /// <summary>The last column of an article may stop after a few lines, which run level with those of the column before it.</summary>
+    /// <summary>
+    /// The last column of an article may stop after a few lines, which run level with those of the column before it. That
+    /// one has to be wrapped text: an address or the cells of a table are shorter, and start with a capital every time.
+    /// </summary>
     static bool IsShortColumn(List<Line> full, List<Line> last) =>
         last.Count < 4 && last.Average(l => l.Atoms.Sum(a => a.Text.Length)) > 18
+        && full.Count >= 6 && full.Count(l => char.IsUpper(LineText(l).TrimStart().FirstOrDefault())) <= full.Count / 2
         && full.OrderBy(l => l.Baseline).Zip(last.OrderBy(l => l.Baseline)).All(p => Math.Abs(p.First.Baseline - p.Second.Baseline) < 2);
 
     static bool Independent(List<Line> a, List<Line> b)

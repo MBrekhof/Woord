@@ -98,6 +98,7 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
         while (front < old.Length && front < text.Length && old[front] == '\n' && text[front] == '\n') front++;
         var back = 0;
         while (back < old.Length - front && back < text.Length - front && old[^(back + 1)] == '\n' && text[^(back + 1)] == '\n') back++;
+        var stayed = false;
         Change(document, () =>
         {
             foreach (var range in found.Reverse())
@@ -114,10 +115,10 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
                         continue;
                     }
                 }
-                Replace(document, part, rest);
+                stayed |= Replace(document, part, rest);
             }
         });
-        var kept = old.Length > 1 && old.IndexOf('\n') == old.Length - 1 && !text.EndsWith('\n') ? " The end of the paragraph stayed; to join two paragraphs, find text of both." : "";
+        var kept = stayed && old.Length > 1 && old.IndexOf('\n') == old.Length - 1 && !text.EndsWith('\n') ? " The end of the paragraph stayed; to join two paragraphs, find text of both." : "";
         return (found.Length == 1 ? "Replaced." : $"Replaced {found.Length} times.") + kept;
     }
 
@@ -180,18 +181,19 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
 
     string ListMergeFields() => mergeFields() is { Count: > 0 } names ? string.Join("\n", names) : "No mail merge data has been chosen. The user can do that on the Mail Merge page, under Select Data.";
 
-    /// <summary>The new text goes in first, inside the old, so that it takes over the formatting.</summary>
-    void Replace(SubDocument document, DocumentRange range, string text)
+    /// <summary>The new text goes in first, inside the old, so that it takes over the formatting. True when the end of the paragraph was asked for but stayed.</summary>
+    bool Replace(SubDocument document, DocumentRange range, string text)
     {
         // Leave the last paragraph mark alone, or the next paragraph would be glued on.
         var length = range.Length;
         if (length > 0 && document.Paragraphs.Get(document.CreatePosition(range.End.ToInt() - 1)).Range.End.ToInt() == range.End.ToInt()) length--;
+        var stays = length < range.Length; // now, because the range moves along with the changes
         var (first, start) = (range.Start, range.Start.ToInt());
         if (text.Trim('\r', '\n').Length == 0)
         {
             document.Delete(range);
             Break(document, first.ToInt(), first.ToInt(), text); // further to the front when the text was all of a link, because the link goes too
-            return;
+            return false;
         }
         if (Markdown.HasBlocks(text))
         {
@@ -199,7 +201,7 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
             start = first.ToInt();
             var blocks = Markdown.Insert(document, document.CreatePosition(start), text, mergeFields());
             Break(document, start, blocks.End.ToInt(), text);
-            return;
+            return stays;
         }
         // One character in from the start, so that the formatting is that of the old text and not of what comes before it.
         var before = document.Range.Length;
@@ -208,6 +210,7 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
         if (length > 1) document.Delete(document.CreateRange(start + 1 + inserted, length - 1));
         if (length > 0) document.Delete(document.CreateRange(start, 1));
         Break(document, start, added.End.ToInt(), text);
+        return stays;
     }
 
     /// <summary>A line end at the edge of the new text starts a new paragraph there, unless one starts or ends there already.</summary>

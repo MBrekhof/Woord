@@ -78,8 +78,23 @@ namespace Woord
             modelChoice.Enabled = settings.AiProfiles.Count > 0;
         }
 
+        /// <summary>A list is saved whole, so it has to start from what is on disk now: another window may have added to it.</summary>
+        bool ReloadSettings()
+        {
+            var now = AppSettings.Load();
+            if (!now.Unread)
+            {
+                settings = now;
+                ShowModels();
+                return true;
+            }
+            XtraMessageBox.Show(this, now.Problem, "Woord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+
         void ShowAiSettings()
         {
+            if (!ReloadSettings()) return;
             using var form = new AiSettingsForm(settings.AiProfiles, settings.AiProfile?.Name ?? "");
             if (form.ShowDialog(this) != DialogResult.OK) return;
             SaveSettings(s => (s.AiProfiles, s.ActiveAiProfile) = (form.Profiles, form.Active));
@@ -88,6 +103,7 @@ namespace Woord
 
         void ShowMcpSettings()
         {
+            if (!ReloadSettings()) return;
             using var form = new McpSettingsForm(settings.McpServers, mcp);
             if (form.ShowDialog(this) != DialogResult.OK) return;
             SaveSettings(s => s.McpServers = form.Servers);

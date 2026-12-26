@@ -205,6 +205,34 @@ public sealed class McpTests : IAsyncDisposable
         await Assert.ThrowsAsync<ObjectDisposedException>(Tools);
     }
 
+    [Theory]
+    [InlineData("powershell -NoProfile -Command \"Start-Sleep 60\"")]
+    [InlineData("http://127.0.0.1:{0}/")]
+    public async Task Closing_during_a_test_of_a_server_ends_it(string target)
+    {
+        using var silent = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0); // takes the call and never answers
+        silent.Start();
+        var trying = connections.TryAsync(new() { Name = "silent", Target = string.Format(target, ((IPEndPoint)silent.LocalEndpoint).Port) }, default);
+        await Task.Delay(500);
+        await connections.DisposeAsync();
+        Assert.Same(trying, await Task.WhenAny(trying, Task.Delay(3000)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => trying);
+    }
+
+    [Fact]
+    public async Task Closing_at_any_moment_leaves_nothing_behind()
+    {
+        for (var delay = 0; delay < 160; delay += 20)
+        {
+            var mark = Guid.NewGuid().ToString("n");
+            var own = new McpConnections(() => [servers[0] with { Target = $"\"{Exe}\" --mcp {mark}" }], (_, _) => Task.FromResult(Approval.Once));
+            var tools = own.ToolsAsync((_, _) => { }, default);
+            await Task.Delay(delay);
+            await own.DisposeAsync();
+            if (await Record.ExceptionAsync(() => tools) is { } e) Assert.IsAssignableFrom<OperationCanceledException>(e);
+        }
+    }
+
     [Fact]
     public async Task Two_questions_at_once_start_a_server_once()
     {

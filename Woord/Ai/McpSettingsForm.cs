@@ -25,8 +25,6 @@ public sealed class McpSettingsForm : XtraForm
         this.mcp = mcp;
         Servers = [.. servers];
         Text = "MCP servers";
-        AutoScaleMode = AutoScaleMode.Dpi;
-        AutoScaleDimensions = new SizeF(96, 96);
         ClientSize = new Size(760, 380);
         MinimumSize = new Size(640, 360);
         StartPosition = FormStartPosition.CenterParent;
@@ -61,6 +59,9 @@ public sealed class McpSettingsForm : XtraForm
         layout.Controls.Add(Buttons(FlowDirection.LeftToRight, add, remove), 0, 1);
         layout.Controls.Add(Buttons(FlowDirection.RightToLeft, cancel, ok), 1, 1);
         Controls.Add(layout);
+        // Only now: this scales what is on the form at this moment.
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96, 96);
         CancelButton = cancel;
 
         list.SelectedIndexChanged += (_, _) => ShowCurrent();

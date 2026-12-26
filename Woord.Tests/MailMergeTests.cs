@@ -89,6 +89,7 @@ public sealed class MailMergeTests : IDisposable
         var utc = new DateTime(2026, 7, 1, 22, 0, 0, DateTimeKind.Utc);
         Assert.Equal(utc.ToLocalTime(), MergeSource.Printable(utc));
         Assert.Equal(new DateTime(2026, 7, 1, 9, 30, 0), MergeSource.Printable(new DateTimeOffset(2026, 7, 1, 9, 30, 0, TimeSpan.FromHours(5))));
+        Assert.Equal(utc.ToLocalTime(), MergeSource.Printable(new DateTimeOffset(utc)));
         Assert.Equal(new DateTime(2026, 7, 1), MergeSource.Printable(new DateOnly(2026, 7, 1)));
     }
 
@@ -340,6 +341,34 @@ public sealed class MailMergeTests : IDisposable
         Parallel.For(0, 40, i => AppSettings.Update(s => s.AiProfiles.Add(new() { Model = $"{i}" }), path));
         Assert.Equal(40, AppSettings.Load(path).AiProfiles.Count);
         Assert.Equal([path], Directory.GetFiles(folder));
+    }
+
+    [Fact]
+    public async Task A_window_that_starts_does_not_stop_another_from_saving()
+    {
+        var path = Path.Combine(folder, "settings.json");
+        new AppSettings().Save(path);
+        using var stop = new CancellationTokenSource();
+        var readers = Enumerable.Range(0, 4).Select(_ => Task.Run(() => { while (!stop.IsCancellationRequested) Assert.Null(AppSettings.Load(path).Problem); })).ToArray();
+        for (var i = 0; i < 200; i++) AppSettings.Update(s => s.Skin = $"{i}", path);
+        stop.Cancel();
+        await Task.WhenAll(readers);
+        Assert.Equal("199", AppSettings.Load(path).Skin);
+        Assert.Equal([path], Directory.GetFiles(folder));
+    }
+
+    [Fact]
+    public void A_settings_file_that_may_not_be_written_leaves_no_copy()
+    {
+        var path = Path.Combine(folder, "settings.json");
+        new AppSettings { Skin = "mine" }.Save(path);
+        File.SetAttributes(path, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.Throws<UnauthorizedAccessException>(() => AppSettings.Update(s => s.Skin = "x", path));
+            Assert.Equal([path], Directory.GetFiles(folder)); // it would hold the keys as well
+        }
+        finally { File.SetAttributes(path, FileAttributes.Normal); }
     }
 
     [Fact]

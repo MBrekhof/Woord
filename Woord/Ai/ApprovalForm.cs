@@ -10,8 +10,6 @@ public sealed class ApprovalForm : XtraForm
     public ApprovalForm(ToolCall call)
     {
         Text = "Allow this tool?";
-        AutoScaleMode = AutoScaleMode.Dpi;
-        AutoScaleDimensions = new SizeF(96, 96);
         ClientSize = new Size(560, 360);
         MinimumSize = new Size(440, 280);
         StartPosition = FormStartPosition.CenterParent;
@@ -63,6 +61,9 @@ public sealed class ApprovalForm : XtraForm
         layout.Controls.Add(arguments);
         layout.Controls.Add(buttons);
         Controls.Add(layout);
+        // Only now: this scales what is on the form at this moment.
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96, 96);
         ActiveControl = arguments;
         Shown += (_, _) => arguments.DeselectAll();
     }

@@ -36,8 +36,6 @@ public sealed class DataSourceForm : XtraForm
     {
         Source = source;
         Text = "Mail merge data";
-        AutoScaleMode = AutoScaleMode.Dpi;
-        AutoScaleDimensions = new SizeF(96, 96);
         ClientSize = new Size(760, 620);
         MinimumSize = new Size(560, 480);
         StartPosition = FormStartPosition.CenterParent;
@@ -79,6 +77,9 @@ public sealed class DataSourceForm : XtraForm
         // A row of its own for each: a hidden panel would otherwise let the next ones move up.
         foreach (var (row, control) in new Control[] { top, csvPanel, databasePanel, previewRow, grid, buttons }.Index()) layout.Controls.Add(control, 0, row);
         Controls.Add(layout);
+        // Only now: this scales what is on the form at this moment.
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96, 96);
         AcceptButton = ok;
         CancelButton = cancel;
 

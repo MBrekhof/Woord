@@ -33,12 +33,17 @@ public sealed class AppSettings
     /// <summary>What went wrong while reading, in words for the user.</summary>
     [JsonIgnore] public string? Problem { get; private init; }
     /// <summary>The file is there but was not read or copied, so saving would lose what is in it.</summary>
-    [JsonIgnore] bool Unread { get; init; }
+    [JsonIgnore] public bool Unread { get; private init; }
 
     /// <summary>Never throws: without its settings Woord still starts, and says so in <see cref="Problem"/>.</summary>
     public static AppSettings Load(string? path = null)
     {
         path ??= DefaultPath;
+        return InTurn(() => Read(path), must: false);
+    }
+
+    static AppSettings Read(string path)
+    {
         try
         {
             if (!File.Exists(path)) return new();
@@ -56,29 +61,42 @@ public sealed class AppSettings
         }
     }
 
-    /// <summary>Another window, or a virus scanner, can hold the file for a moment.</summary>
+    /// <summary>A virus scanner or a backup can hold the file for a moment.</summary>
     static string ReadPatiently(string path)
     {
         for (var attempt = 1; ; attempt++)
             try { return File.ReadAllText(path); }
-            catch (IOException) when (attempt < 10) { Thread.Sleep(50); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 10) { Thread.Sleep(50); }
     }
 
     /// <summary>Changes the settings as they are on disk now, one window at a time: every window is a process of its own.</summary>
-    public static AppSettings Update(Action<AppSettings> change, string? path = null)
+    public static AppSettings Update(Action<AppSettings> change, string? path = null) => InTurn(() =>
     {
-        using var turn = new Mutex(false, @"Local\Woord.Settings");
-        try { if (!turn.WaitOne(TimeSpan.FromSeconds(5))) throw new IOException("Another Woord window is busy with the settings."); }
-        catch (AbandonedMutexException) { } // that window is gone, and Save never leaves half a file
+        var settings = Load(path);
+        if (settings.Unread) throw new IOException(settings.Problem);
+        change(settings);
+        settings.Save(path);
+        return settings;
+    }, must: true);
+
+    /// <summary>One window at a time; the same thread may go in again. Without <paramref name="must"/> it goes on when the turn does not come.</summary>
+    static AppSettings InTurn(Func<AppSettings> action, bool must)
+    {
+        Mutex? turn = null;
+        var mine = false;
         try
         {
-            var settings = Load(path);
-            if (settings.Unread) throw new IOException(settings.Problem);
-            change(settings);
-            settings.Save(path);
-            return settings;
+            try { mine = (turn = new Mutex(false, @"Local\Woord.Settings")).WaitOne(TimeSpan.FromSeconds(5)); }
+            catch (AbandonedMutexException) { mine = true; } // that window is gone, and Save never leaves half a file
+            catch (UnauthorizedAccessException) when (!must) { } // of a Woord that runs as administrator
+            if (!mine && must) throw new IOException("Another Woord window is busy with the settings.");
+            return action();
         }
-        finally { turn.ReleaseMutex(); }
+        finally
+        {
+            if (mine) turn!.ReleaseMutex();
+            turn?.Dispose();
+        }
     }
 
     public void Save(string? path = null)
@@ -86,7 +104,17 @@ public sealed class AppSettings
         path ??= DefaultPath;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         // Write beside it and swap, so that a crash halfway never leaves half a file.
-        File.WriteAllText(path + ".new", JsonSerializer.Serialize(this, Json));
-        File.Move(path + ".new", path, overwrite: true);
+        try
+        {
+            File.WriteAllText(path + ".new", JsonSerializer.Serialize(this, Json));
+            for (var attempt = 1; ; attempt++)
+                try { File.Move(path + ".new", path, overwrite: true); return; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 10) { Thread.Sleep(50); }
+        }
+        catch
+        {
+            File.Delete(path + ".new"); // it holds the keys as well
+            throw;
+        }
     }
 }

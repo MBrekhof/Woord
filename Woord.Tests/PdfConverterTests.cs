@@ -145,6 +145,23 @@ public class PdfConverterTests
     }
 
     [Fact]
+    public void A_cover_with_photos_is_not_a_scan()
+    {
+        var photo = new Bitmap(300, 200);
+        using (var g = Graphics.FromImage(photo))
+        using (var font = new Font("Arial", 30, GraphicsUnit.Pixel))
+        {
+            g.Clear(Color.White);
+            g.FillRectangle(Brushes.DimGray, 0, 0, 300, 90);
+            g.DrawString("STATION WEST", font, Brushes.Black, 20, 130);
+        }
+        // Two photos with some white between them and a title: 75 percent of the page.
+        using var pdf = RawPdf.Make(photo, "", "", [], RawPdf.Picture(20, 30, 555, 340) + RawPdf.Picture(20, 400, 555, 340) + RawPdf.Text("Annual report of the year", 72, 790, 20));
+        Assert.Equal("Annual report of the year", Read(pdf, out var result, out var pictures).Trim('\uFFFC', '\r', '\n', ' '));
+        Assert.Equal((0, 2), (result.RecognizedPages, pictures));
+    }
+
+    [Fact]
     public void A_dark_scan_with_a_stamp_says_that_it_stays_a_picture()
     {
         var dark = RawPdf.Sheet(Letter);
@@ -188,6 +205,19 @@ public class PdfConverterTests
         using var pdf = RawPdf.Make(null, "/Resources<</Font<</F 3 0 R>>/XObject<</Fm 5 0 R>>>>", "",
             [$"<</Type/XObject/Subtype/Form/BBox[{box}]{matrix}/Resources<</Font<</F 3 0 R>>>>/Length {form.Length}>>stream\n{form}\nendstream"],
             RawPdf.Text("above", 72, 760) + $"q {place} cm /Fm Do Q " + RawPdf.Text("beside", 300, 705) + RawPdf.Text("below", 72, 600));
+        using var server = Load(PdfToDocumentConverter.Convert(pdf));
+        Assert.Equal("above|inside\tbeside|below", server.Text.Trim().ReplaceLineEndings("|"));
+    }
+
+    [Theory]
+    [InlineData("72 690 520 750")]
+    [InlineData("-20 -20 595 842")]
+    public void Text_in_a_form_that_is_drawn_in_place(string box)
+    {
+        const string form = "BT /F 10 Tf 72 700 Td (inside) Tj ET"; // no matrix anywhere: the form uses the coordinates of the page
+        using var pdf = RawPdf.Make(null, "/Resources<</Font<</F 3 0 R>>/XObject<</Fm 5 0 R>>>>", "",
+            [$"<</Type/XObject/Subtype/Form/BBox[{box}]/Resources<</Font<</F 3 0 R>>>>/Length {form.Length}>>stream\n{form}\nendstream"],
+            RawPdf.Text("above", 72, 760) + "/Fm Do " + RawPdf.Text("beside", 300, 700) + RawPdf.Text("below", 72, 600));
         using var server = Load(PdfToDocumentConverter.Convert(pdf));
         Assert.Equal("above|inside\tbeside|below", server.Text.Trim().ReplaceLineEndings("|"));
     }

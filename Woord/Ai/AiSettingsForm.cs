@@ -29,8 +29,6 @@ public sealed class AiSettingsForm : XtraForm
     {
         Profiles = [.. profiles.Select(p => p.Copy())];
         Text = "AI models";
-        AutoScaleMode = AutoScaleMode.Dpi;
-        AutoScaleDimensions = new SizeF(96, 96);
         ClientSize = new Size(720, 340);
         MinimumSize = new Size(600, 340);
         StartPosition = FormStartPosition.CenterParent;
@@ -67,6 +65,9 @@ public sealed class AiSettingsForm : XtraForm
         layout.Controls.Add(Buttons(FlowDirection.LeftToRight, add, remove), 0, 1);
         layout.Controls.Add(Buttons(FlowDirection.RightToLeft, cancel, ok), 1, 1);
         Controls.Add(layout);
+        // Only now: this scales what is on the form at this moment.
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96, 96);
         AcceptButton = ok;
         CancelButton = cancel;
 

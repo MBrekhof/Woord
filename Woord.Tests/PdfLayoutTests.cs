@@ -105,6 +105,43 @@ public class PdfLayoutTests
     }
 
     [Fact]
+    public void A_date_beside_an_address_stays_beside_it()
+    {
+        var all = All(Page(
+            Atom("Northwind Traders Limited", 72, 100), Atom("Amsterdam, 26 December 2026", 380, 100),
+            Atom("One Portals Way, Twin Points", 72, 112), Atom("Our reference: 2026-INV-0042", 380, 112),
+            Atom("98156 Washington, America", 72, 124), Atom("northwind@mail.example.com", 72, 136)));
+        Assert.Contains("Northwind Traders Limited\tAmsterdam, 26 December 2026", all);
+        Assert.Contains("One Portals Way, Twin Points\tOur reference: 2026-INV-0042", all);
+    }
+
+    [Fact]
+    public void Remarks_in_the_last_column_of_a_table_stay_in_their_row()
+    {
+        var text = new List<TextAtom>();
+        for (var i = 0; i < 6; i++)
+        {
+            text.Add(Atom($"A-{i}0", 72, 100 + i * 12));
+            text.Add(Atom($"Description of the article {i}", 145, 100 + i * 12));
+            if (i < 2) text.Add(Atom($"Delivered later than asked {i}", 380, 100 + i * 12));
+        }
+        Assert.Contains("A-10\tDescription of the article 1\tDelivered later than asked 1", All(Page([.. text])));
+    }
+
+    [Fact]
+    public void A_full_page_with_a_line_that_ends_just_before_the_second_column()
+    {
+        // The line above is a little wider than the first column.
+        var text = new List<TextAtom> { Atom(new string('t', 74), 72, 40, 6) };
+        for (var i = 0; i < 70; i++)
+        {
+            text.Add(Atom($"left column line {i:000} with enough text in it to fill up the column", 72, 60 + i * 7, 6));
+            text.Add(Atom($"right column line {i:000} with enough text in it to fill the column", 300, 60 + i * 7, 6));
+        }
+        InOrder(All(Page([.. text])), "left column line 000", "left column line 069", "right column line 000");
+    }
+
+    [Fact]
     public void A_full_page_with_a_title_above_two_columns()
     {
         var text = new List<TextAtom> { Atom("A title that runs over both of the columns of this page, from one side to the other", 72, 40, 9) };

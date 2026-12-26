@@ -1,6 +1,6 @@
 # Session handoff, 2026-12-26
 
-Branch `feature/ai-mailmerge-pdf`, pushed, not merged into `master`. All 188 tests pass.
+Everything is merged into `master` and pushed. All 202 tests pass.
 
 ## Built
 
@@ -13,17 +13,21 @@ Branch `feature/ai-mailmerge-pdf`, pushed, not merged into `master`. All 188 tes
 | MCP-001 | `65db9f0` | The chat can use tools of MCP servers, each call needs approval |
 | XLS-001 | `02eec0d` | Excel files in a window (and process) of their own |
 | REV-001 | `c18c39f` | Fixes from two Gemini reviews of all of the above |
+| DOC-001 | `f3770ea` | README with two screenshots |
+| REV-002 | the commit with this text | Fixes from a Gemini review of `c18c39f` |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.
 
 ## Still to do
 
-- The fixes in `c18c39f` were read by no reviewer. Largest: reading order in `PdfLayout.cs`, scans in
-  `PdfToDocumentConverter.cs`, and `McpConnections.cs`. The decisions per finding are in `docs/reviews/2026-12-26-fixes`.
+- Martin sends the report in `docs/devexpress-form-location.md` to DevExpress.
+- The fixes of REV-002 (about 150 lines, nearly all with a test) were read by no reviewer. The decisions per finding are in
+  `docs/reviews/2026-12-26-fixes`.
+- The dialogs were checked at a simulated 200%, not on a real screen above 100%.
 - The chat works with a real Claude key: Martin had it write a letter. Not tried: a real npm or web MCP server, or a workbook
   with macros.
-- Follow-ups on the board: PDF-002 (signature written through typed text), MAIL-002, AI-002, XLS-002 (a save that fails halfway may lose the file, unverified).
+- Follow-ups on the board: PDF-002 (signature written through typed text), AI-003 (merge field in bold), MAIL-002, AI-002, XLS-002 (a save that fails halfway may lose the file, unverified).
 
 ## Good to know
 

@@ -18,8 +18,6 @@ public sealed class FilePerRecordForm : XtraForm
     public FilePerRecordForm(DataTable records, string lastPattern)
     {
         Text = $"One file for each of the {records.Rows.Count} records";
-        AutoScaleMode = AutoScaleMode.Dpi;
-        AutoScaleDimensions = new SizeF(96, 96);
         ClientSize = new Size(520, 220);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
@@ -48,6 +46,9 @@ public sealed class FilePerRecordForm : XtraForm
         buttons.Controls.AddRange([cancel, ok]);
         Controls.Add(layout);
         Controls.Add(buttons);
+        // Only now: this scales what is on the form at this moment.
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96, 96);
         AcceptButton = ok;
         CancelButton = cancel;
 

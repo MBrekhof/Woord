@@ -279,6 +279,17 @@ public class DocumentToolsTests
         UndoesInOneStep(editor, text.ReplaceLineEndings("|"));
     });
 
+    [Theory]
+    [InlineData("First one.\r\nSecond.", "First one.\n", "", "Second.", false)]
+    [InlineData("First one.\vSecond.", "First one.\n", "First one. ", "First one. Second.", false)]
+    [InlineData("First one.\r\nSecond.", "First one.\n", "First. ", "First. |Second.", true)]
+    public void Says_that_the_end_of_the_paragraph_stayed_only_when_it_did(string text, string find, string replacement, string expected, bool stayed) => With(text, async (editor, call) =>
+    {
+        var answer = call("replace_text", new { find, replacement });
+        Assert.Equal(expected, Lines(editor));
+        Assert.Equal(stayed, answer.Contains("stayed"));
+    });
+
     [Fact]
     public void Text_that_was_deleted_with_tracked_changes_is_not_found() => With("One two three.", async (editor, call) =>
     {

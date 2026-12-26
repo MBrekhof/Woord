@@ -149,7 +149,8 @@ public sealed class McpConnections(Func<IEnumerable<McpServerSettings>> servers,
     public async Task<List<string>> TryAsync(McpServerSettings server, CancellationToken cancellation)
     {
         var connection = Open(server);
-        try { return [.. (await connection.ToolsAsync(cancellation)).Select(t => t.Name)]; }
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(cancellation, closing.Token);
+        try { return [.. (await connection.ToolsAsync(either.Token)).Select(t => t.Name)]; }
         finally { await CloseAsync(connection); }
     }
 
@@ -174,7 +175,6 @@ public sealed class McpConnections(Func<IEnumerable<McpServerSettings>> servers,
         List<McpConnection> all;
         lock (open) all = [.. open];
         await Task.WhenAll(all.Select(CloseAsync));
-        connected.Clear();
     }
 
     /// <summary>Asks the user first. The model decides on a call after reading documents, so on somebody else's text.</summary>
@@ -223,12 +223,18 @@ sealed class McpConnection(McpServerSettings server) : IAsyncDisposable
     {
         try
         {
-            client = await McpClient.CreateAsync(server.IsAddress
+            cancellation.ThrowIfCancellationRequested();
+            var created = await McpClient.CreateAsync(server.IsAddress
                 ? new HttpClientTransport(new() { Endpoint = new Uri(server.Target), Name = server.Name, AdditionalHeaders = server.Pairs() })
                 : Start(), new() { ClientInfo = new() { Name = "Woord", Version = "1.0" } }, cancellationToken: cancellation);
-            return await client.ListToolsAsync(cancellationToken: cancellation);
+            bool late;
+            lock (errors) (client, late) = (created, stopping != null);
+            if (late) await created.DisposeAsync(); // StopAsync may have been there already
+            cancellation.ThrowIfCancellationRequested();
+            return await created.ListToolsAsync(cancellationToken: cancellation);
         }
-        catch (Exception e) when (process != null && !cancellation.IsCancellationRequested)
+        catch (Exception) when (cancellation.IsCancellationRequested) { throw new OperationCanceledException(cancellation); } // whatever else broke because of it
+        catch (Exception e) when (process != null)
         {
             // What the program said on its way out tells more than that the connection was lost.
             process.WaitForExit(200);
@@ -247,22 +253,22 @@ sealed class McpConnection(McpServerSettings server) : IAsyncDisposable
         start.Environment.Clear();
         foreach (var (name, value) in StdioClientTransportOptions.GetDefaultEnvironmentVariables()) start.Environment[name] = value;
         foreach (var (name, value) in server.Pairs()) start.Environment[name] = value;
-        lock (errors)
+        lock (errors) // stopping waits until all of this is done
         {
             ObjectDisposedException.ThrowIf(stopping != null, this);
             process = Process.Start(start)!;
-        }
-        process.ErrorDataReceived += (_, e) =>
-        {
-            if (string.IsNullOrWhiteSpace(e.Data)) return;
-            lock (errors)
+            process.ErrorDataReceived += (_, e) =>
             {
-                errors.Enqueue(e.Data.Trim());
-                if (errors.Count > 5) errors.Dequeue();
-            }
-        };
-        process.BeginErrorReadLine();
-        return new StreamClientTransport(process.StandardInput.BaseStream, process.StandardOutput.BaseStream);
+                if (string.IsNullOrWhiteSpace(e.Data)) return;
+                lock (errors)
+                {
+                    errors.Enqueue(e.Data.Trim());
+                    if (errors.Count > 5) errors.Dequeue();
+                }
+            };
+            process.BeginErrorReadLine();
+            return new StreamClientTransport(process.StandardInput.BaseStream, process.StandardOutput.BaseStream);
+        }
     }
 
     public ValueTask DisposeAsync()

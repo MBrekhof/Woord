@@ -107,7 +107,7 @@ public sealed partial record MergeSource
         SourceKind.SqlServer => new SqlConnection(ConnectionString),
         SourceKind.PostgreSql => new NpgsqlConnection(ConnectionString),
         // Just a file name will do, and never create a database by mistyping one.
-        SourceKind.Sqlite => new SqliteConnection(ConnectionString.Contains('=') && !File.Exists(ConnectionString) ? ConnectionString
+        SourceKind.Sqlite => new SqliteConnection(ConnectionString.Contains('=') && !File.Exists(ConnectionString.Trim().Trim('"')) ? ConnectionString
             : new SqliteConnectionStringBuilder { DataSource = ConnectionString.Trim().Trim('"'), Mode = SqliteOpenMode.ReadOnly }.ToString()),
         _ => throw new InvalidOperationException($"{Kind} is not a database")
     };
