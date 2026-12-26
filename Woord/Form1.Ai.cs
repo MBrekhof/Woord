@@ -53,13 +53,14 @@ namespace Woord
             ShowModels();
         }
 
+        internal static LanguageInfo[] Languages => [.. new[] { "en-US", "nl-NL", "de-DE", "fr-FR", "es-ES" }.Select(c => new LanguageInfo(c))];
+
         void AttachTextCommands()
         {
             components ??= new System.ComponentModel.Container();
             var behaviors = new BehaviorManager(components);
             behaviors.Attach<ProofreadBehavior>(richEditControl, _ => { });
-            behaviors.Attach<TranslateBehavior>(richEditControl, b =>
-                b.Properties.Languages = [.. new[] { "en-US", "nl-NL", "de-DE", "fr-FR", "es-ES" }.Select(c => new LanguageInfo(c))]);
+            behaviors.Attach<TranslateBehavior>(richEditControl, b => b.Properties.Languages = Languages);
             behaviors.Attach<SummarizeBehavior>(richEditControl, _ => { });
             behaviors.Attach<ExplainBehavior>(richEditControl, _ => { });
             behaviors.Attach<ExpandBehavior>(richEditControl, _ => { });

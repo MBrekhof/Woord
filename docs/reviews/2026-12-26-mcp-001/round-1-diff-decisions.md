@@ -1,6 +1,6 @@
 # MCP-001, diff review round 1 (2026-12-26)
 
-Reviewer: in-session Anthropic subagent, correctness only. 431 s, 168,118 tokens, 11 findings (1 high, 4 medium, 6 low),
+Reviewer: in-session Anthropic subagent, correctness only. 431 s, 168,122 tokens, 11 findings (1 high, 4 medium, 6 low),
 reproduced on a copy with ModelContextProtocol 2.5.0.
 
 | # | Severity | Finding | Decision |

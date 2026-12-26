@@ -66,9 +66,12 @@ pages go through OCR (`DevExpress.Docs.Ocr`, offline); `ScanPictures` cuts photo
 cannot be read stays a picture and the status bar says so. Not converted: drawings and lines outside tables, coloured
 backgrounds. All pages get the size of page 1.
 
-**D8. Excel.** A separate window with a `SpreadsheetControl` and its ribbon, opened from the File page or by opening an
-.xlsx. Not tabbed documents: the ribbon would have to merge and swap two large command sets. Later link: use an open
-sheet as mail merge source.
+**D8. Excel.** A separate window with a `SpreadsheetControl` and its ribbon, opened with New Spreadsheet or by opening an
+Excel file. Not tabbed documents: the ribbon would have to merge and swap two large command sets. Every window is a
+process of its own (`Woord.exe <file>`, or `/sheet` for an empty one), so a crash or a busy window does not touch the
+others; the skin is remembered in the settings, or it would only change one of them. Another file opens in another window.
+A PDF or CSV made with Save As is a copy: the window goes on with the workbook. Later link: use an open sheet as mail
+merge source.
 
 **D9. Structure.** One project plus one test project (xUnit). Folders `Ai`, `MailMerge`, `Pdf`, `Sheets`. No DI
 container. Ribbon additions go in `Form1` partial files, not in the 4000-line designer file.

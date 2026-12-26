@@ -5,13 +5,15 @@ using DevExpress.XtraRichEdit;
 using DevExpress.XtraRichEdit.Commands;
 using DevExpress.XtraRichEdit.Services;
 using Woord.Pdf;
+using Woord.Sheets;
 
 namespace Woord
 {
     public partial class Form1 : RibbonForm
     {
-        const string OpenFilter = "All documents|*.docx;*.doc;*.docm;*.dotx;*.dotm;*.dot;*.rtf;*.odt;*.txt;*.htm;*.html;*.mht;*.epub;*.xml;*.pdf"
-            + "|Word documents|*.docx;*.doc;*.docm;*.dotx;*.dotm;*.dot|PDF, converted to an editable document|*.pdf|All files|*.*";
+        static readonly string OpenFilter = "All documents|*.docx;*.doc;*.docm;*.dotx;*.dotm;*.dot;*.rtf;*.odt;*.txt;*.htm;*.html;*.mht;*.epub;*.xml;*.pdf;" + SheetForm.Patterns
+            + "|Word documents|*.docx;*.doc;*.docm;*.dotx;*.dotm;*.dot|PDF, converted to an editable document|*.pdf|"
+            + SheetForm.Filter + "|All files|*.*";
 
         AppSettings settings = AppSettings.Load();
         CancellationTokenSource? busy;
@@ -37,6 +39,8 @@ namespace Woord
             export.ImageOptions.ImageUri.Uri = "export/exporttopdf;Svg";
             export.ItemClick += (_, _) => ExportToPdf();
             commonRibbonPageGroup1.ItemLinks.Insert(6, export); // after Save As
+            var sheet = Button("New Spreadsheet", "export/exporttoxlsx;Svg", "Open an empty Excel file in a window of its own", () => Program.OpenWindow(Program.NewSheet));
+            commonRibbonPageGroup1.ItemLinks.Insert(3, sheet); // after New
 
             siStatus.Caption = "";
             siInfo.Visibility = BarItemVisibility.Never;
@@ -74,11 +78,12 @@ namespace Woord
         void ShowOpenDialog()
         {
             using var dialog = new XtraOpenFileDialog { Filter = OpenFilter };
-            if (dialog.ShowDialog(this) == DialogResult.OK && ConfirmClose()) OpenFile(dialog.FileName);
+            if (dialog.ShowDialog(this) == DialogResult.OK && (SheetForm.IsSheet(dialog.FileName) || ConfirmClose())) OpenFile(dialog.FileName);
         }
 
         async void OpenFile(string path)
         {
+            if (SheetForm.IsSheet(path)) { Program.OpenWindow(path); return; } // the document here stays open
             if (busy != null) return; // one at a time
             try
             {

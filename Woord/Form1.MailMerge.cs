@@ -105,9 +105,8 @@ namespace Woord
             {
                 await Task.Run(() => MergeOutput.OneFile(template, records!, path, Count(progress), cancellation), cancellation);
                 // The template stays open here; a Word document gets a window of its own.
-                Process.Start(Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase)
-                    ? new ProcessStartInfo(path) { UseShellExecute = true }
-                    : new ProcessStartInfo(Environment.ProcessPath!, [path]));
+                if (Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase)) Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+                else Program.OpenWindow(path);
                 return $"Merged {records!.Rows.Count} records into {path}";
             });
         }

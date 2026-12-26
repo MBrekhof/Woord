@@ -11,6 +11,9 @@ namespace Woord;
 /// </summary>
 public sealed class AppSettings
 {
+    public string Skin { get; set; } = "";
+    public string SkinPalette { get; set; } = "";
+
     public MergeSource MergeSource { get; set; } = new();
     public string MergeFilePattern { get; set; } = "";
 
