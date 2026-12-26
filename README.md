@@ -18,7 +18,7 @@ WinForms and DevExpress 26.2.
 - **PDF.** Export to PDF, or open a PDF as an editable document. Scanned pages are read with OCR on your own computer.
 - **Excel.** Workbooks open in a window of their own.
 - **Macros in C#.** Write one yourself on the **Macros** page, or ask the chat for one. The chat can only show you a macro; it
-  runs when you press Run, and what it did is one step in Undo.
+  runs when you press Run, and what it did is one step in Undo. [How to write one, with examples](docs/macros.md).
 
 ![Mail merge: the same letter for the second of four guests](docs/images/mail-merge.png)
 
@@ -51,8 +51,9 @@ text, so do not share that file.
 
 ## Macros
 
-A macro is a C# script in `%APPDATA%\Woord\Macros`, never part of a document. It gets `Document`, `Editor` (the DevExpress
-`RichEditControl`), `Records` (the mail merge data, or null) and `Print(...)`. This one makes the first paragraph bold:
+![A macro that colours the headings, with what it printed below the code](docs/images/macros.png)
+
+Choose **New** on the **Macros** page, type C#, and press F5. This makes the first paragraph bold:
 
 ```csharp
 var format = Document.BeginUpdateCharacters(Document.Paragraphs[0].Range);
@@ -60,8 +61,12 @@ format.Bold = true;
 Document.EndUpdateCharacters(format);
 ```
 
-A macro can do everything that you can do on your computer, so read one that you did not write before you run it. The window
-to write macros in needs the WebView2 Runtime, which comes with Windows 11.
+[docs/macros.md](docs/macros.md) explains what a macro can use and which mistakes to avoid. It has nine examples to copy, among
+them page numbers, tidying up spaces, marking words and filling in a template.
+
+A macro can do everything that you can do on your computer, so read one that you did not write before you run it. Macros are
+files in `%APPDATA%\Woord\Macros`, never part of a document. The window to write them in needs the WebView2 Runtime, which comes
+with Windows 11.
 
 ## Limits
 
@@ -72,4 +77,4 @@ to write macros in needs the WebView2 Runtime, which comes with Windows 11.
   the size of the first page.
 - A PDF page that cannot be read stays a picture, and the status bar says so.
 
-How it is built, and why: [docs/design.md](docs/design.md).
+More: [writing macros](docs/macros.md), and [how Woord is built, and why](docs/design.md).

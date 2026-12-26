@@ -1,7 +1,7 @@
 # Session handoff, 2026-12-26
 
 Macros (MACRO-001) are on branch `feature/macros`, pushed, not merged: that waits for Martin. Everything before it is on
-`master`. All 248 tests pass.
+`master`. All 258 tests pass.
 
 ## Built
 
@@ -16,7 +16,8 @@ Macros (MACRO-001) are on branch `feature/macros`, pushed, not merged: that wait
 | REV-001 | `c18c39f` | Fixes from two Gemini reviews of all of the above |
 | DOC-001 | `f3770ea` | README with two screenshots |
 | REV-002 | `ff6f2fe` | Fixes from a Gemini review of `c18c39f` |
-| MACRO-001 | the commit with this text | Macros in C#, with Monaco as code window |
+| MACRO-001 | `4eee4a8`, `149a829` | Macros in C#, with Monaco as code window; fixes from a second Gemini review |
+| MACRO-002 | the commit with this text | `docs/macros.md`: how to write a macro, with nine examples; README |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.
@@ -25,8 +26,8 @@ message by mistake; the commit after it has the right text.
 
 - Macros, decided by Claude and open for a veto: a small Monaco host of our own instead of a copy of the DevExpress example; Run
   saves the macro first; after a freeze the next window offers the document as it was before the macro.
-- The fixes after the Gemini review of the macros were read by no reviewer; they are listed at the end of
-  `docs/reviews/2026-12-26-macro-001/round-2-implementation-decisions.md`.
+- The fixes after the second Gemini review of the macros (about 40 lines) were read by no reviewer; they are listed at the end
+  of `docs/reviews/2026-12-26-macro-001/round-3-implementation-decisions.md`.
 - Not tried with macros: a real model that writes one (the tool and the window were tested apart from each other), and a computer
   without the WebView2 Runtime.
 - Martin sends the report in `docs/devexpress-form-location.md` to DevExpress.
@@ -44,6 +45,7 @@ message by mistake; the commit after it has the right text.
 - The AI client can be registered once per process, so a test process can have only one `Form1` or `SheetForm`.
 - `EditorLocks` reads an internal member of DevExpress to repair the editor after a macro that breaks off; the tests
   `The_editor_works_on_...` fail when an upgrade changes it.
+- The examples in `docs/macros.md` are run by `MacroGuideTests`; a new example needs an entry there.
 - WebView2: never open a dialog from inside `WebMessageReceived`; the browser control stands still until it returns.
 - Monaco: the folder `vs` holds only the files that C# needs, taken from the npm package 0.58.0; `nls.messages-loader.js` is one of them.
 - `Woord.Tests.exe --mcp` is a small MCP server, handy for trying the MCP Servers screen.

@@ -9,10 +9,10 @@ namespace Woord.Tests;
 
 public class MacroTests
 {
-    const string Path = @"C:\nowhere\Test.csx", Start = "One two.|Three.";
+    internal const string Path = @"C:\nowhere\Test.csx", Start = "One two.|Three.";
 
     /// <summary>Runs on a UI thread with a message loop: a macro may await.</summary>
-    static void With(Func<RichEditControl, Task> test)
+    internal static void With(Func<RichEditControl, Task> test)
     {
         Exception? failure = null;
         var thread = new Thread(() =>
@@ -39,9 +39,9 @@ public class MacroTests
         if (failure != null) throw new Exception(failure.Message, failure);
     }
 
-    static string Lines(RichEditControl editor) => editor.Document.Text.ReplaceLineEndings("|").TrimEnd('|');
+    internal static string Lines(RichEditControl editor) => editor.Document.Text.ReplaceLineEndings("|").TrimEnd('|');
 
-    static async Task<MacroResult> Run(RichEditControl editor, string code, DataTable? records = null)
+    internal static async Task<MacroResult> Run(RichEditControl editor, string code, DataTable? records = null)
     {
         var (run, problems) = await Macro.Compile(code, Path);
         Assert.Empty(problems);
