@@ -7,6 +7,7 @@ using DevExpress.XtraBars.Ribbon;
 using DevExpress.XtraEditors;
 using DevExpress.XtraEditors.Repository;
 using Woord.Ai;
+using Woord.Macros;
 
 namespace Woord
 {
@@ -121,7 +122,7 @@ namespace Woord
             if (chat == null)
             {
                 string[] MergeFields() => records == null ? [] : [.. records.Columns.Cast<DataColumn>().Select(c => c.ColumnName)];
-                chat = new ChatPanel(ai, new DocumentTools(richEditControl, MergeFields), mcp) { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(380) };
+                chat = new ChatPanel(ai, new DocumentTools(richEditControl, MergeFields), mcp, MacroTool.Create(ProposeMacro)) { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(380) };
                 chatSplitter = new SplitterControl { Dock = DockStyle.Right };
                 Controls.Add(chatSplitter);
                 Controls.Add(chat);

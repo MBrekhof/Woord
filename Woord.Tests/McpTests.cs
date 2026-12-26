@@ -17,6 +17,14 @@ static class Program
 {
     static async Task Main(string[] args)
     {
+        if (args is ["--hold-copy", var settings]) // MacroFolderTests kills it
+        {
+            AppSettings.DefaultPath = settings;
+            using var copy = Woord.Macros.RecoveryCopy.Create([.. Enumerable.Repeat((byte)7, 100000)], "Killed");
+            Console.WriteLine("held");
+            Thread.Sleep(60000);
+            return;
+        }
         if (args is not ["--mcp", ..]) return; // the test runner does not come this way
         static McpServerTool Tool(Delegate method, string name, bool readOnly = false) => McpServerTool.Create(method, new() { Name = name, ReadOnly = readOnly, Description = "About " + name });
         if (args.Contains("refuse"))

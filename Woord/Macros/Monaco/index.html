@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <!-- Nothing from outside this folder. Monaco sets styles of its own and starts its worker from a blob. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob:; worker-src blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'">
+    <link rel="icon" href="data:,">
+    <style>html, body, #code { height: 100%; margin: 0; overflow: hidden; }</style>
+</head>
+<body>
+    <div id="code"></div>
+    <script src="vs/loader.js"></script>
+    <script src="editor.js"></script>
+</body>
+</html>

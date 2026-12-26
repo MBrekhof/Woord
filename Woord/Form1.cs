@@ -4,6 +4,7 @@ using DevExpress.XtraEditors;
 using DevExpress.XtraRichEdit;
 using DevExpress.XtraRichEdit.Commands;
 using DevExpress.XtraRichEdit.Services;
+using Woord.Macros;
 using Woord.Pdf;
 using Woord.Sheets;
 
@@ -25,6 +26,7 @@ namespace Woord
             InitializeRibbon();
             InitializeMailMerge();
             InitializeAi();
+            InitializeMacros();
             InitializeRichEditControl();
             ribbonControl.SelectedPage = homeRibbonPage1;
         }
@@ -66,8 +68,13 @@ namespace Woord
 
             // Double-click / "Open with" passes the file as the first argument.
             var args = Environment.GetCommandLineArgs();
-            if (args.Length > 1 && File.Exists(args[1]))
-                Shown += (_, _) => OpenFile(args[1]);
+            Shown += (_, _) =>
+            {
+                if (args is [_, Program.Recover, var copy]) { OpenRecovered(RecoveryCopy.Claim(copy)); return; }
+                var file = args.Length > 1 && File.Exists(args[1]);
+                if (file) OpenFile(args[1]);
+                OfferRecovery(here: !file);
+            };
         }
 
         /// <summary>The title of a converted PDF is not its file name: the document has not been saved yet.</summary>
@@ -146,6 +153,7 @@ namespace Woord
         /// <summary>Runs a long action with the window locked and a Cancel button in the status bar.</summary>
         async Task RunBusy(Func<CancellationToken, Task> action)
         {
+            if (busy != null) throw new OperationCanceledException(); // one at a time
             using var cancel = busy = new CancellationTokenSource();
             ribbonControl.Enabled = richEditControl.Enabled = false;
             cancelItem.Visibility = BarItemVisibility.Always;
@@ -220,6 +228,7 @@ namespace Woord
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            if (macroRunning) e.Cancel = true; // it would go on with a window that is gone
             base.OnFormClosing(e);
             if (e.Cancel) return;
             e.Cancel = !ConfirmClose();

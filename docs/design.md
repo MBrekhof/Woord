@@ -74,7 +74,35 @@ others; the skin is remembered in the settings, or it would only change one of t
 A PDF or CSV made with Save As is a copy: the window goes on with the workbook. Later link: use an open sheet as mail
 merge source.
 
-**D9. Structure.** One project plus one test project (xUnit). Folders `Ai`, `MailMerge`, `Pdf`, `Sheets`. No DI
+**D9. Structure.** One project plus one test project (xUnit). Folders `Ai`, `Macros`, `MailMerge`, `Pdf`, `Sheets`. No DI
 container. Ribbon additions go in `Form1` partial files, not in the 4000-line designer file.
+
+**D10. Macros.** A macro is a C# script (`.csx`) of the user in `%APPDATA%\Woord\Macros`, run by Roslyn
+(`Microsoft.CodeAnalysis.CSharp.Scripting`) against the open document. Never stored in or read from a document: a macro can
+do everything the user can, there is no sandbox. It sees `Document`, `Editor`, `Records` (the mail merge data, or null)
+and `Print(...)`. DevExpress can only read and remove VBA macros, not run them.
+
+- *Running.* On the UI thread, one at a time, never while a merge or a conversion is going. Woord swallows keys and the mouse
+  for its own windows and refuses to close until the macro is done. The browser of the code window is another process and
+  escapes that, so its keys carry the time they were pressed: from before the end of a run they do not count. It does not disable the editor, as other long actions do:
+  the commands of a disabled editor do nothing, without an error. The run is wrapped in `Document.BeginUpdate`, which makes it one undo
+  step. A macro that stops between a Begin and its End (an exception after `BeginUpdateCharacters` is enough) leaves the
+  editor without undo and later crashing. So `EditorLocks` notes the three counters involved (control, document model, undo
+  history) before the run and puts them back after it. The model is an internal member; the tests fail when an upgrade
+  changes it.
+- *Replacing everything.* `Document.Text = ...`, loading a file and New throw the undo history away, and the document then counts
+  as saved. Woord notices that the history is another object, marks the document as changed, and asks whether to keep the new
+  text or go back.
+- *Recovery.* A loop without end freezes the window and cannot be stopped from outside. Before each run a copy of the document
+  goes to `%APPDATA%\Woord\Recovery`; it is held open during the run and removed after it. A copy that nobody holds open
+  belongs to a window that was killed: the next window offers it (`Woord.exe /recover <copy>` when it has a file of its own).
+- *Editor.* Monaco in WebView2, with C# colours and the compile errors underlined; no IntelliSense. Chosen by Martin over a
+  plain text box. Monaco comes along in `Woord/Macros/Monaco` (18 files of 0.58.0, 5 MB), so nothing is downloaded.
+- *Chat.* The tool `write_macro` checks what the model wrote and shows it in the macro window. It never saves or runs it: the
+  model may have been misled by text in a document, so the user reads it and presses Run. Checking stops at the messages of
+  the compiler, because loading the result already runs a module initializer. Refused are `#r` and `#load`, which open
+  files while compiling, and what the user cannot see: very long lines and invisible characters. A macro window that is
+  already open does not change by itself, or the user could run something else than what they just read.
+- *Left out.* A recorder, converting VBA, macros that start by themselves, macros for the spreadsheet window.
 
 Order: D6/D7 PDF, D5 mail merge, D1/D2 AI, D3 chat, D4 MCP, D8 Excel.

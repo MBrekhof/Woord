@@ -27,9 +27,9 @@ namespace Woord
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // only a preference
         }
 
-        public const string NewSheet = "/sheet";
+        public const string NewSheet = "/sheet", Recover = "/recover";
 
         /// <summary>Another window is another process: a crash or a busy window never touches the other documents.</summary>
-        public static void OpenWindow(string argument) => Process.Start(new ProcessStartInfo(Environment.ProcessPath!, [argument]));
+        public static void OpenWindow(params string[] arguments) => Process.Start(new ProcessStartInfo(Environment.ProcessPath!, arguments));
     }
 }

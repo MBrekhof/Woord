@@ -25,11 +25,13 @@ public sealed class ChatPanel : XtraUserControl
     readonly IChatClient client;
     readonly DocumentTools document;
     readonly McpConnections mcp;
+    readonly AITool[] more;
     readonly List<ChatMessage> history = [];
     CancellationTokenSource? running;
 
-    public ChatPanel(IChatClient model, DocumentTools document, McpConnections mcp)
+    public ChatPanel(IChatClient model, DocumentTools document, McpConnections mcp, params AITool[] more)
     {
+        this.more = more;
         this.document = document;
         this.mcp = mcp;
         // With the details, the model reads why a tool failed and can try something else.
@@ -119,7 +121,7 @@ public sealed class ChatPanel : XtraUserControl
 
         try
         {
-            List<AITool> available = [.. document.Functions(), .. await mcp.ToolsAsync(Report, cancel.Token)];
+            List<AITool> available = [.. document.Functions(), .. more, .. await mcp.ToolsAsync(Report, cancel.Token)];
             start = End();
             await foreach (var update in client.GetStreamingResponseAsync([.. history, message], new() { Instructions = Instructions, Tools = available }, cancel.Token))
             {
