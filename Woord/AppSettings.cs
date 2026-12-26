@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Woord.Ai;
 using Woord.MailMerge;
 
 namespace Woord;
@@ -12,6 +13,12 @@ public sealed class AppSettings
 {
     public MergeSource MergeSource { get; set; } = new();
     public string MergeFilePattern { get; set; } = "";
+
+    public List<AiProfile> AiProfiles { get; set; } = [];
+    /// <summary>The name of the profile in use.</summary>
+    public string ActiveAiProfile { get; set; } = "";
+
+    [JsonIgnore] public AiProfile? AiProfile => AiProfiles.Find(p => p.Name == ActiveAiProfile) ?? AiProfiles.FirstOrDefault();
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 

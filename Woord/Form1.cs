@@ -22,6 +22,7 @@ namespace Woord
             InitializeComponent();
             InitializeRibbon();
             InitializeMailMerge();
+            InitializeAi();
             InitializeRichEditControl();
             ribbonControl.SelectedPage = homeRibbonPage1;
         }
@@ -51,8 +52,8 @@ namespace Woord
             richEditControl.ReplaceService<IRichEditCommandFactoryService>(
                 new CommandFactory(richEditControl, richEditControl.GetService<IRichEditCommandFactoryService>()!, ShowOpenDialog));
             richEditControl.DocumentClosing += (_, e) => e.Cancel = !ConfirmClose();
-            richEditControl.DocumentLoaded += (_, _) => { RefreshRecord(); ShowTitle(title); };
-            richEditControl.EmptyDocumentCreated += (_, _) => { siStatus.Caption = ""; ShowTitle(null); };
+            richEditControl.DocumentLoaded += (_, _) => { chat?.Stop(); RefreshRecord(); ShowTitle(title); };
+            richEditControl.EmptyDocumentCreated += (_, _) => { chat?.Stop(); siStatus.Caption = ""; ShowTitle(null); };
             richEditControl.ModifiedChanged += (_, _) => ShowTitle(title);
             ShowTitle(null);
 

@@ -1,0 +1,107 @@
+using System.Data;
+using DevExpress.AIIntegration;
+using DevExpress.AIIntegration.WinForms;
+using DevExpress.Utils.Behaviors;
+using DevExpress.XtraBars;
+using DevExpress.XtraBars.Ribbon;
+using DevExpress.XtraEditors;
+using DevExpress.XtraEditors.Repository;
+using Woord.Ai;
+
+namespace Woord
+{
+    /// <summary>The AI page of the ribbon, the chat panel, and the DevExpress AI commands in the context menu of the text.</summary>
+    public partial class Form1
+    {
+        readonly RepositoryItemComboBox modelNames = new() { TextEditStyle = DevExpress.XtraEditors.Controls.TextEditStyles.DisableTextEditor };
+        BarEditItem modelChoice = null!;
+        BarButtonItem chatButton = null!;
+        AiClient ai = null!;
+        ChatPanel? chat;
+        SplitterControl? chatSplitter;
+
+        void InitializeAi()
+        {
+            ai = new AiClient(() => settings.AiProfile);
+            AIExtensionsContainerDesktop.Default.RegisterChatClient(ai);
+            AttachTextCommands();
+
+            chatButton = Button("Chat", "icon%20builder/actions_comment;Svg", "Ask questions about the document, or have it changed", ToggleChat);
+            chatButton.ButtonStyle = BarButtonStyle.Check;
+            chatButton.LargeWidth = 70;
+            var setup = Button("Models", "setup/properties;Svg", "Choose the providers and models, and fill in the API keys", ShowAiSettings);
+            modelChoice = new BarEditItem(ribbonControl.Manager, modelNames) { Caption = "Model", EditWidth = 220, Hint = "The model that answers" };
+            modelChoice.EditValueChanged += (_, _) =>
+            {
+                if (modelChoice.EditValue is not string name || name == settings.ActiveAiProfile) return;
+                SaveSettings(s => s.ActiveAiProfile = name);
+            };
+            var hint = new BarStaticItem { Caption = "Select text and right-click it to proofread,\r\ntranslate, summarize or rewrite it." };
+
+            var page = new RibbonPage("AI");
+            foreach (var (text, items) in new (string, BarItem[])[] { ("Assistant", [chatButton]), ("Model", [modelChoice, setup]), ("In the Text", [hint]) })
+            {
+                var group = new RibbonPageGroup(text) { CaptionButtonVisible = DevExpress.Utils.DefaultBoolean.False };
+                group.ItemLinks.AddRange(items);
+                page.Groups.Add(group);
+            }
+            ribbonControl.Pages.Insert(ribbonControl.Pages.IndexOf(mailingsRibbonPage1) + 1, page);
+            ShowModels();
+        }
+
+        void AttachTextCommands()
+        {
+            components ??= new System.ComponentModel.Container();
+            var behaviors = new BehaviorManager(components);
+            behaviors.Attach<ProofreadBehavior>(richEditControl, _ => { });
+            behaviors.Attach<TranslateBehavior>(richEditControl, b =>
+                b.Properties.Languages = [.. new[] { "en-US", "nl-NL", "de-DE", "fr-FR", "es-ES" }.Select(c => new LanguageInfo(c))]);
+            behaviors.Attach<SummarizeBehavior>(richEditControl, _ => { });
+            behaviors.Attach<ExplainBehavior>(richEditControl, _ => { });
+            behaviors.Attach<ExpandBehavior>(richEditControl, _ => { });
+            behaviors.Attach<ShortenBehavior>(richEditControl, _ => { });
+            behaviors.Attach<ChangeStyleBehavior>(richEditControl, _ => { });
+            behaviors.Attach<ChangeToneBehavior>(richEditControl, _ => { });
+            behaviors.Attach<CustomRequestBehavior>(richEditControl, _ => { });
+        }
+
+        void ShowModels()
+        {
+            modelNames.Items.Clear();
+            modelNames.Items.AddRange(settings.AiProfiles.Select(p => p.Name).ToArray());
+            modelChoice.EditValue = settings.AiProfile?.Name;
+            modelChoice.Enabled = settings.AiProfiles.Count > 0;
+        }
+
+        void ShowAiSettings()
+        {
+            using var form = new AiSettingsForm(settings.AiProfiles, settings.AiProfile?.Name ?? "");
+            if (form.ShowDialog(this) != DialogResult.OK) return;
+            SaveSettings(s => (s.AiProfiles, s.ActiveAiProfile) = (form.Profiles, form.Active));
+            ShowModels();
+        }
+
+        void ToggleChat()
+        {
+            if (chatButton.Down && settings.AiProfile == null) ShowAiSettings();
+            if (chatButton.Down && settings.AiProfile == null)
+            {
+                chatButton.Down = false;
+                return;
+            }
+            if (chat == null)
+            {
+                string[] MergeFields() => records == null ? [] : [.. records.Columns.Cast<DataColumn>().Select(c => c.ColumnName)];
+                chat = new ChatPanel(ai, new DocumentTools(richEditControl, MergeFields), () => []) { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(380) };
+                chatSplitter = new SplitterControl { Dock = DockStyle.Right };
+                Controls.Add(chatSplitter);
+                Controls.Add(chat);
+                // The last control takes its edge first, and that has to stay the ribbon.
+                Controls.SetChildIndex(chatSplitter, 1);
+                Controls.SetChildIndex(chat, 2);
+            }
+            chat.Visible = chatSplitter!.Visible = chatButton.Down;
+            if (chatButton.Down) chat.FocusInput(); else richEditControl.Focus();
+        }
+    }
+}

@@ -22,19 +22,25 @@ Excel.
 
 Reviewed by Gemini on 2026-12-26; what was settled is in `reviews/2026-12-26-design/round-1-plan-decisions.md`.
 
-**D1. AI engine.** `AiService` builds one `TornadoApi` + `TornadoChatClient` from the settings and registers it with
-DevExpress. The built-in commands (proofread, translate, summarize, tone, ask...) then run on any provider without
-prompts of our own. Changing the settings re-registers.
+**D1. AI engine.** `AiClient` is the one `IChatClient` that DevExpress and the chat hold on to. It passes each request to
+the active profile through LLMTornado's ready-made adapter (`TornadoChatClient`), so changing the model needs no new
+registration. It makes requests that every provider accepts: one system message at the start (DevExpress sends several,
+also after the text), no temperature (current models refuse it), a token limit for Anthropic (LLMTornado's default of
+1024 cuts answers short), and no `ResolvedName`/`ResolvedDescription` fields, which LLMTornado 3.8.87 adds to tools.
+Known limit: the adapter drops Claude's thinking blocks between two tool calls. That gives no error, only less sharp
+reasoning; the way out is an adapter of our own on `TornadoApi.Chat`.
 
-**D2. Provider profiles.** Settings hold a list of profiles (name, provider, model, API key, base URL) and the active
-one; the ribbon has a drop-down to switch. Stored as plain JSON in `%APPDATA%\Woord\settings.json`. No encryption: this
-is the owner's standing rule for app credentials.
+**D2. Provider profiles.** Settings hold a list of profiles (provider, model, API key, address of an own server) and the
+active one; the ribbon has a drop-down to switch. Stored as plain JSON in `%APPDATA%\Woord\settings.json`. No encryption:
+this is the owner's standing rule for app credentials.
 
-**D3. Chat panel.** A docked panel on the right built from native controls (a read-only RichEditControl for the
-conversation, a MemoEdit for input), not `AIChatControl`: that one needs BlazorWebView, the WebView2 runtime and the
-Razor SDK. The chat gets the document text as context and can edit the document through a small set of tools (read
-document, replace selection, insert at cursor, find and replace), run by `FunctionInvokingChatClient`. Every edit is
-one undo step.
+**D3. Chat panel.** A panel on the right built from native controls (a read-only RichEditControl for the conversation, a
+MemoEdit for input), not `AIChatControl`: that one needs BlazorWebView, the WebView2 runtime and the Razor SDK. The model
+does not get the document by itself: it reads it through tools (`DocumentTools`: read in parts, read selection, replace
+text, replace selection, insert, list merge fields), run by `FunctionInvokingChatClient`. Every edit is one undo step.
+Edits need no approval, because Undo takes them back. Answers and inserted text are Markdown, turned into real formatting
+by `Markdown` (Markdig to HTML to `InsertHtmlText`). Pictures and raw HTML are left out: the editor downloads a picture
+at once, and its address could carry document text to a stranger. Document text counts as untrusted in the instructions.
 
 **D4. MCP.** Woord is an MCP client, using the official `ModelContextProtocol` SDK. Its `McpClientTool` is an
 `AIFunction`, so MCP tools join the same tool list as D3. Servers (stdio command or HTTP URL) are configured in the

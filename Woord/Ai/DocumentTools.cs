@@ -1,0 +1,225 @@
+using System.ComponentModel;
+using System.Text;
+using DevExpress.XtraRichEdit;
+using DevExpress.XtraRichEdit.API.Native;
+using DevExpress.XtraRichEdit.Export;
+using Microsoft.Extensions.AI;
+
+namespace Woord.Ai;
+
+/// <summary>What the chat can do with the open document. Every change is one undo step.</summary>
+public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<string>> mergeFields)
+{
+    const int MaxCharacters = 20000;
+
+    // Bullets and numbers are not in the text itself, so replace_text would never find them.
+    static readonly PlainTextDocumentExporterOptions TextOnly = new() { ExportBulletsAndNumbering = false };
+
+    public IEnumerable<AIFunction> Functions() =>
+    [
+        Create(ReadDocument, "read_document", "Reads the document as numbered paragraphs, headings marked with # and list items with -. Those marks and the numbers are not part of the text. Long documents come in parts."),
+        Create(ReadSelection, "read_selection", "Reads the text the user has selected."),
+        Create(ReplaceText, "replace_text", "Replaces a piece of text in the document. The text to find must match exactly, capitals included. Keeps the formatting of the text it replaces, unless the new text is Markdown."),
+        Create(ReplaceSelection, "replace_selection", "Replaces the text the user has selected."),
+        Create(InsertText, "insert_text", "Inserts new text in the document, as new paragraphs after an existing one or at the cursor."),
+        Create(ListMergeFields, "list_merge_fields", "Lists the mail merge fields of the chosen data. In inserted text, {{Name}} becomes a merge field.")
+    ];
+
+    AIFunction Create(Delegate method, string name, string description) => new OnUiThread(AIFunctionFactory.Create(method, name, description), editor);
+
+    string ReadDocument([Description("Number of the first paragraph to read")] int first = 1)
+    {
+        var paragraphs = editor.Document.Paragraphs;
+        var deleted = Deleted(editor.Document);
+        var text = new StringBuilder();
+        var number = Math.Max(1, first);
+        for (; number <= paragraphs.Count && text.Length < MaxCharacters; number++)
+        {
+            var paragraph = paragraphs[number - 1];
+            var line = Text(editor.Document, paragraph.Range, deleted).Trim();
+            var mark = paragraph.OutlineLevel > 0 ? new string('#', paragraph.OutlineLevel) + " " : paragraph.IsInList ? "- " : "";
+            if (line.Length > 0) text.AppendLine($"{number}: {mark}{line}");
+        }
+        if (text.Length == 0) return first > 1 ? $"The document has only {paragraphs.Count} paragraphs." : "The document is empty.";
+        return number > paragraphs.Count ? text.ToString() : $"{text}(There is more: {paragraphs.Count} paragraphs in all. Continue with first={number}.)";
+    }
+
+    string ReadSelection() => SelectedText() is { Length: > 0 } text ? text : "Nothing is selected.";
+
+    public string SelectedText()
+    {
+        var selection = editor.Document.Selection;
+        if (selection.Length == 0) return "";
+        var part = selection.BeginUpdateDocument();
+        try
+        {
+            var deleted = Deleted(part);
+            return string.Join("\n", editor.Document.Selections.Select(s => Text(part, s, deleted).Trim()));
+        }
+        finally { selection.EndUpdateDocument(part); }
+    }
+
+    /// <summary>What tracked changes have removed is still in the document, but no longer part of its text.</summary>
+    List<DocumentRange> Deleted(SubDocument part) =>
+        [.. editor.Document.Revisions.Get(part).Where(r => r.Type is RevisionType.Deleted or RevisionType.MovedFrom).Select(r => r.Range).OrderBy(r => r.Start.ToInt())];
+
+    static string Text(SubDocument part, DocumentRange range, List<DocumentRange> deleted)
+    {
+        var text = new StringBuilder();
+        var (at, end) = (range.Start.ToInt(), range.End.ToInt());
+        foreach (var gone in deleted.Where(d => d.Start.ToInt() < end && d.End.ToInt() > at))
+        {
+            if (gone.Start.ToInt() > at) text.Append(part.GetText(part.CreateRange(at, gone.Start.ToInt() - at), TextOnly));
+            at = Math.Max(at, gone.End.ToInt());
+        }
+        return at < end ? text.Append(part.GetText(part.CreateRange(at, end - at), TextOnly)).ToString() : text.ToString();
+    }
+
+    DocumentRange[] Find(string text)
+    {
+        var found = editor.Document.FindAll(text, SearchOptions.CaseSensitive);
+        // A line end within a paragraph (Shift+Enter) reads the same, but is another character.
+        return found.Length > 0 || !text.Contains('\n') ? found : editor.Document.FindAll(text.ReplaceLineEndings("\v"), SearchOptions.CaseSensitive);
+    }
+
+    string ReplaceText(
+        [Description("The exact text to find. Take enough of it to be unique.")] string find,
+        [Description("The new text, Markdown allowed. Empty deletes the text.")] string replacement,
+        [Description("Replace every occurrence instead of exactly one")] bool all = false)
+    {
+        if (string.IsNullOrEmpty(find)) return "Error: the text to find is empty.";
+        var document = editor.Document;
+        var found = Find(find);
+        if (found.Length == 0) return "Error: that text is not in the document. Read it again and copy the text exactly.";
+        if (found.Length > 1 && !all) return $"Error: that text occurs {found.Length} times. Take more of the text around it, or set all.";
+        // Line ends that the old and the new text share stay where they are.
+        var (old, text) = (find.ReplaceLineEndings("\n"), replacement.ReplaceLineEndings("\n"));
+        var front = 0;
+        while (front < old.Length && front < text.Length && old[front] == '\n' && text[front] == '\n') front++;
+        var back = 0;
+        while (back < old.Length - front && back < text.Length - front && old[^(back + 1)] == '\n' && text[^(back + 1)] == '\n') back++;
+        Change(document, () =>
+        {
+            foreach (var range in found.Reverse())
+                Replace(document, document.CreateRange(range.Start.ToInt() + front, range.Length - front - back), text[front..^back]);
+        });
+        return found.Length == 1 ? "Replaced." : $"Replaced {found.Length} times.";
+    }
+
+    string ReplaceSelection([Description("The new text, Markdown allowed")] string text)
+    {
+        var selection = editor.Document.Selection;
+        if (selection.Length == 0) return "Error: nothing is selected. Use insert_text or replace_text.";
+        if (editor.Document.Selections.Count > 1) return "Error: several separate pieces are selected. Use replace_text for each of them.";
+        var part = selection.BeginUpdateDocument();
+        try { Change(part, () => Replace(part, selection, text)); }
+        finally { selection.EndUpdateDocument(part); }
+        return "Replaced.";
+    }
+
+    string InsertText(
+        [Description("The text to insert, Markdown allowed")] string text,
+        [Description("Exact text from the paragraph to insert after. Leave out to insert at the cursor.")] string after = "", // not nullable: Google takes one type for a parameter
+        [Description("Insert at the end of the document")] bool at_end = false)
+    {
+        var document = editor.Document;
+        if (at_end || !string.IsNullOrEmpty(after))
+        {
+            Paragraph paragraph;
+            if (at_end) paragraph = document.Paragraphs[^1];
+            else
+            {
+                var found = Find(after);
+                if (found.Length != 1) return found.Length == 0 ? "Error: the text to insert after is not in the document." : $"Error: the text to insert after occurs {found.Length} times. Take more of it.";
+                paragraph = document.Paragraphs.Get(found[0].End.ToInt() > found[0].Start.ToInt() ? document.CreatePosition(found[0].End.ToInt() - 1) : found[0].Start);
+            }
+            Change(document, () =>
+            {
+                var end = document.CreatePosition(paragraph.Range.End.ToInt() - 1);
+                if (paragraph.Range.Length > 1) // an empty paragraph is where the text can go
+                {
+                    var at = end.ToInt();
+                    document.InsertText(end, "\r\n");
+                    end = document.CreatePosition(at + 1);
+                }
+                Markdown.Insert(document, end, text, mergeFields(), normal: paragraph.OutlineLevel > 0); // no second heading
+            });
+        }
+        else
+        {
+            var caret = document.CaretPosition;
+            var part = caret.BeginUpdateDocument();
+            try
+            {
+                Change(part, () =>
+                {
+                    var (at, size) = (caret.ToInt(), part.Range.Length);
+                    Markdown.Insert(part, caret, text, mergeFields());
+                    Break(part, at, at + part.Range.Length - size, text);
+                });
+            }
+            finally { caret.EndUpdateDocument(part); }
+        }
+        return "Inserted.";
+    }
+
+    string ListMergeFields() => mergeFields() is { Count: > 0 } names ? string.Join("\n", names) : "No mail merge data has been chosen. The user can do that on the Mail Merge page, under Select Data.";
+
+    /// <summary>The new text goes in first, inside the old, so that it takes over the formatting.</summary>
+    void Replace(SubDocument document, DocumentRange range, string text)
+    {
+        // Leave the last paragraph mark alone, or the next paragraph would be glued on.
+        var length = range.Length;
+        if (length > 0 && document.Paragraphs.Get(document.CreatePosition(range.End.ToInt() - 1)).Range.End.ToInt() == range.End.ToInt()) length--;
+        var (first, start, end, size) = (range.Start, range.Start.ToInt(), range.End.ToInt(), document.Range.Length);
+        if (text.Trim('\r', '\n').Length == 0)
+        {
+            document.Delete(range);
+            Break(document, start, start, text);
+            return;
+        }
+        if (Markdown.HasBlocks(text))
+        {
+            if (length > 0) document.Delete(document.CreateRange(start, length));
+            start = first.ToInt(); // further to the front when the text was all of a link, because the link goes too
+            Markdown.Insert(document, document.CreatePosition(start), text, mergeFields());
+            Break(document, start, end + document.Range.Length - size, text);
+            return;
+        }
+        // One character in from the start, so that the formatting is that of the old text and not of what comes before it.
+        var before = document.Range.Length;
+        Markdown.Insert(document, document.CreatePosition(start + Math.Min(1, length)), text, mergeFields());
+        var inserted = document.Range.Length - before;
+        if (length > 1) document.Delete(document.CreateRange(start + 1 + inserted, length - 1));
+        if (length > 0) document.Delete(document.CreateRange(start, 1));
+        Break(document, start, end + document.Range.Length - size, text);
+    }
+
+    /// <summary>A line end at the edge of the new text starts a new paragraph there, unless one starts or ends there already.</summary>
+    static void Break(SubDocument document, int start, int end, string text)
+    {
+        void At(int position)
+        {
+            position = Math.Min(position, document.Range.End.ToInt() - 1);
+            var paragraph = document.Paragraphs.Get(document.CreatePosition(position)).Range;
+            if (position > paragraph.Start.ToInt() && position < paragraph.End.ToInt() - 1) document.InsertText(document.CreatePosition(position), "\r\n");
+        }
+        if (end > start && text.EndsWith('\n')) At(end);
+        if (text.StartsWith('\n') || text.StartsWith('\r')) At(start);
+    }
+
+    void Change(SubDocument document, Action change)
+    {
+        if (editor.ReadOnly || !editor.Enabled) throw new InvalidOperationException("The document cannot be changed right now.");
+        document.BeginUpdate();
+        try { change(); }
+        finally { document.EndUpdate(); }
+    }
+
+    /// <summary>Tool calls arrive on a worker thread; the editor belongs to the thread of its window.</summary>
+    sealed class OnUiThread(AIFunction inner, Control control) : DelegatingAIFunction(inner)
+    {
+        protected override async ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken) =>
+            await control.InvokeAsync(async _ => await base.InvokeCoreAsync(arguments, cancellationToken), cancellationToken);
+    }
+}

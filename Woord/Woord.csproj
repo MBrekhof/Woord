@@ -22,6 +22,12 @@
     <PackageReference Include="DevExpress.Docs.Ocr" Version="26.2.3" />
     <!-- Docs.Ocr only brings the managed half; without this Windows loads its own old onnxruntime.dll. Keep in step. -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.31.0" />
+    <PackageReference Include="DevExpress.AIIntegration.WinForms" Version="26.2.3" />
+    <PackageReference Include="LlmTornado" Version="3.8.87" />
+    <PackageReference Include="LlmTornado.Microsoft.Extensions.AI" Version="1.1.74" />
+    <!-- The LLMTornado adapter asks for 1.14.0, which has a known vulnerability. -->
+    <PackageReference Include="OpenTelemetry.Api" Version="1.22.0" />
+    <PackageReference Include="Markdig" Version="1.8.0" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.2" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <PackageReference Include="Npgsql" Version="10.0.4" />
