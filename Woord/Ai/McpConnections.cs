@@ -69,28 +69,37 @@ public sealed class McpConnections(Func<IEnumerable<McpServerSettings>> servers,
     readonly Func<ToolCall, CancellationToken, Task<Approval>> approve = approve;
     readonly HashSet<McpServerSettings> failed = [];
     readonly HashSet<(McpServerSettings, string)> allowed = [];
+    readonly SemaphoreSlim turn = new(1, 1); // after New chat, a second question can come while the first still connects
+    readonly CancellationTokenSource closing = new();
 
     /// <summary>The tools of all servers that are switched on. A server that does not start is reported once and skipped.</summary>
     public async Task<List<AITool>> ToolsAsync(Action<string, bool> report, CancellationToken cancellation)
     {
-        var wanted = servers().Where(s => s.Enabled).ToList();
-        // Changed settings make another key, so an edited server is stopped here and started again below.
-        foreach (var (server, (connection, _)) in connected.Where(c => !wanted.Contains(c.Key) || c.Value.Connection.Broken).ToList())
+        ObjectDisposedException.ThrowIf(closing.IsCancellationRequested, this);
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(cancellation, closing.Token);
+        await turn.WaitAsync(either.Token);
+        try
         {
-            connected.Remove(server);
-            await CloseAsync(connection);
-        }
-        foreach (var server in wanted.Where(s => !connected.ContainsKey(s) && !failed.Contains(s)))
-        {
-            report($"connecting to {server.Name}", false);
-            try { connected[server] = await ConnectAsync(server, cancellation); }
-            catch (Exception e) when (!cancellation.IsCancellationRequested)
+            var wanted = servers().Where(s => s.Enabled).ToList();
+            // Changed settings make another key, so an edited server is stopped here and started again below.
+            foreach (var (server, (connection, _)) in connected.Where(c => !wanted.Contains(c.Key) || c.Value.Connection.Broken).ToList())
             {
-                failed.Add(server);
-                report($"{server.Name} is not available: {e.Message}", true);
+                connected.Remove(server);
+                await CloseAsync(connection);
             }
+            foreach (var server in wanted.Where(s => !connected.ContainsKey(s) && !failed.Contains(s)))
+            {
+                report($"connecting to {server.Name}", false);
+                try { connected[server] = await ConnectAsync(server, either.Token); }
+                catch (Exception e) when (!either.IsCancellationRequested)
+                {
+                    failed.Add(server);
+                    report($"{server.Name} is not available: {e.Message}", true);
+                }
+            }
+            return [.. wanted.Where(connected.ContainsKey).SelectMany(s => connected[s].Tools)];
         }
-        return [.. wanted.Where(connected.ContainsKey).SelectMany(s => connected[s].Tools)];
+        finally { turn.Release(); }
     }
 
     /// <summary>Gives servers that did not start another chance.</summary>
@@ -98,8 +107,7 @@ public sealed class McpConnections(Func<IEnumerable<McpServerSettings>> servers,
 
     async Task<(McpConnection, List<AITool>)> ConnectAsync(McpServerSettings server, CancellationToken cancellation)
     {
-        var connection = new McpConnection(server);
-        lock (open) open.Add(connection);
+        var connection = Open(server);
         try
         {
             var names = new HashSet<string>();
@@ -120,6 +128,17 @@ public sealed class McpConnections(Func<IEnumerable<McpServerSettings>> servers,
         }
     }
 
+    McpConnection Open(McpServerSettings server)
+    {
+        lock (open)
+        {
+            ObjectDisposedException.ThrowIf(closing.IsCancellationRequested, this); // nobody would stop it any more
+            var connection = new McpConnection(server);
+            open.Add(connection);
+            return connection;
+        }
+    }
+
     async Task CloseAsync(McpConnection connection)
     {
         await connection.DisposeAsync();
@@ -127,10 +146,11 @@ public sealed class McpConnections(Func<IEnumerable<McpServerSettings>> servers,
     }
 
     /// <summary>The names of the tools, to try out settings that have not been saved yet.</summary>
-    public static async Task<List<string>> TryAsync(McpServerSettings server, CancellationToken cancellation)
+    public async Task<List<string>> TryAsync(McpServerSettings server, CancellationToken cancellation)
     {
-        await using var connection = new McpConnection(server);
-        return [.. (await connection.ToolsAsync(cancellation)).Select(t => t.Name)];
+        var connection = Open(server);
+        try { return [.. (await connection.ToolsAsync(cancellation)).Select(t => t.Name)]; }
+        finally { await CloseAsync(connection); }
     }
 
     static string Text(CallToolResult result)
@@ -150,6 +170,7 @@ public sealed class McpConnections(Func<IEnumerable<McpServerSettings>> servers,
 
     public async ValueTask DisposeAsync()
     {
+        closing.Cancel();
         List<McpConnection> all;
         lock (open) all = [.. open];
         await Task.WhenAll(all.Select(CloseAsync));
@@ -163,7 +184,7 @@ public sealed class McpConnections(Func<IEnumerable<McpServerSettings>> servers,
         {
             // The hint comes from the server itself, so it only decides whether "for this session" is offered.
             var readOnly = tool.ProtocolTool.Annotations?.ReadOnlyHint == true;
-            if (!owner.allowed.Contains((server, tool.Name)))
+            if (!readOnly || !owner.allowed.Contains((server, tool.Name))) // after a restart the same name can be another tool
             {
                 var call = new ToolCall(server.Name, tool.Name, tool.Description, readOnly, JsonSerializer.Serialize(arguments.ToDictionary(), Readable));
                 switch (await owner.approve(call, cancellationToken))
@@ -194,7 +215,7 @@ sealed class McpConnection(McpServerSettings server) : IAsyncDisposable
     readonly Queue<string> errors = [];
     McpClient? client;
     Process? process;
-    bool closed;
+    Task? stopping;
 
     public bool Broken { get => field || client is { Completion.IsCompleted: true }; set; }
 
@@ -228,7 +249,7 @@ sealed class McpConnection(McpServerSettings server) : IAsyncDisposable
         foreach (var (name, value) in server.Pairs()) start.Environment[name] = value;
         lock (errors)
         {
-            ObjectDisposedException.ThrowIf(closed, this);
+            ObjectDisposedException.ThrowIf(stopping != null, this);
             process = Process.Start(start)!;
         }
         process.ErrorDataReceived += (_, e) =>
@@ -244,10 +265,14 @@ sealed class McpConnection(McpServerSettings server) : IAsyncDisposable
         return new StreamClientTransport(process.StandardInput.BaseStream, process.StandardOutput.BaseStream);
     }
 
-    /// <summary>The process goes first: the client could be waiting for it.</summary>
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        lock (errors) closed = true;
+        lock (errors) return new(stopping ??= StopAsync());
+    }
+
+    /// <summary>The process goes first: the client could be waiting for it.</summary>
+    async Task StopAsync()
+    {
         if (process != null)
         {
             try { process.StandardInput.BaseStream.Close(); } // the sign to stop
@@ -260,6 +285,8 @@ sealed class McpConnection(McpServerSettings server) : IAsyncDisposable
                 catch (Exception e) when (e is InvalidOperationException or Win32Exception or AggregateException) { } // gone after all
             }
         }
-        if (client != null) await client.DisposeAsync().ConfigureAwait(false);
+        try { if (client != null) await client.DisposeAsync().ConfigureAwait(false); }
+        catch (Exception) { } // saying goodbye to a server that is gone already
+        process?.Dispose();
     }
 }

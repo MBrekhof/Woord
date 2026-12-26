@@ -71,7 +71,7 @@ public class PdfConverterTests
         {
             File.WriteAllBytes(path, MakePdf().ToArray());
             Assert.True(PdfToDocumentConverter.IsPdf(path));
-            File.WriteAllText(path, "just text");
+            File.WriteAllText(path, "A PDF file starts with %PDF- and a version.");
             Assert.False(PdfToDocumentConverter.IsPdf(path));
         }
         finally { File.Delete(path); }
@@ -79,8 +79,8 @@ public class PdfConverterTests
 
     [Fact]
     public void Damaged_file_fails_with_an_exception_that_is_not_about_passwords() =>
-        Assert.IsNotType<DevExpress.Pdf.PdfIncorrectPasswordException>(Record.Exception(() =>
-            PdfToDocumentConverter.Convert(new MemoryStream("%PDF-1.7 nonsense"u8.ToArray()))) ?? new Exception("no exception"));
+        Assert.IsNotType<DevExpress.Pdf.PdfIncorrectPasswordException>(Assert.ThrowsAny<Exception>(() =>
+            PdfToDocumentConverter.Convert(new MemoryStream("%PDF-1.7 nonsense"u8.ToArray()))));
 
     static readonly string[] Letter = ["This agreement is made between the parties", "and the total amount due is 4500 euro.", "Signed in Amsterdam on Monday."];
 
@@ -115,6 +115,93 @@ public class PdfConverterTests
         var size = server.Document.Shapes[0].Size;
         server.Document.Unit = DevExpress.Office.DocumentUnit.Point;
         Assert.InRange(size.Width / size.Height, 1.2f, 1.45f); // the photo is 400 by 300, the sheet is upright
+    }
+
+    static string Read(MemoryStream pdf, out PdfConversion result, out int pictures)
+    {
+        result = PdfToDocumentConverter.Convert(pdf);
+        using var server = Load(result);
+        pictures = Pictures(server);
+        return server.Text;
+    }
+
+    const string Stamp = "DocuSign Envelope ID: 1234";
+
+    [Fact]
+    public void A_scan_with_white_margins_and_a_stamp_is_recognised()
+    {
+        using var pdf = RawPdf.Make(RawPdf.Sheet(Letter), "", "", [], RawPdf.Picture(35, 50, 525, 742) + RawPdf.Text(Stamp, 20, 825, 7));
+        Assert.Contains("4500 euro", Read(pdf, out var result, out var pictures));
+        Assert.Equal((1, 0), (result.RecognizedPages, pictures));
+    }
+
+    [Fact]
+    public void A_scan_in_strips_with_a_stamp_is_recognised()
+    {
+        using var half = RawPdf.Sheet(Letter).Clone(new Rectangle(0, 0, 827, 584), System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using var pdf = RawPdf.Make(half, "", "", [], RawPdf.Picture(0, 0, 595, 421) + RawPdf.Picture(0, 421, 595, 421) + RawPdf.Text(Stamp, 20, 825, 7));
+        Assert.Contains("4500 euro", Read(pdf, out var result, out var pictures));
+        Assert.Equal((1, 0), (result.RecognizedPages, pictures));
+    }
+
+    [Fact]
+    public void A_dark_scan_with_a_stamp_says_that_it_stays_a_picture()
+    {
+        var dark = RawPdf.Sheet(Letter);
+        using (var g = Graphics.FromImage(dark))
+        using (var shade = new SolidBrush(Color.FromArgb(140, Color.Black))) g.FillRectangle(shade, 0, 0, dark.Width, dark.Height);
+        using var pdf = RawPdf.Make(dark, "", "", [], RawPdf.Picture(0, 0, 595, 842) + RawPdf.Text(Stamp, 20, 825, 7));
+        Read(pdf, out var result, out var pictures);
+        Assert.Equal(1, pictures);
+        Assert.Contains("page 1", Assert.Single(result.Notes));
+    }
+
+    [Fact]
+    public void A_signature_on_a_scan_is_kept()
+    {
+        var sheet = RawPdf.Sheet(Letter);
+        using (var g = Graphics.FromImage(sheet))
+        using (var pen = new Pen(Color.Black, 3))
+            g.DrawCurve(pen, [new(120, 420), new(150, 350), new(170, 430), new(200, 360), new(215, 420), new(260, 380), new(290, 425), new(330, 390), new(380, 410)]);
+        using var pdf = RawPdf.Make(sheet, "", "", [], RawPdf.Picture(0, 0, 595, 842));
+        Assert.Contains("4500 euro", Read(pdf, out _, out var pictures));
+        Assert.Equal(1, pictures);
+    }
+
+    [Fact]
+    public void A_picture_beside_text_stays_on_its_page()
+    {
+        using var pdf = RawPdf.Make(new Bitmap(40, 40), "", "", [], RawPdf.Text("1", 72, 700), RawPdf.Text("Second page", 72, 700) + RawPdf.Picture(300, 690, 100, 30));
+        using var server = Load(PdfToDocumentConverter.Convert(pdf));
+        var paragraph = server.Document.Paragraphs.Get(server.Document.FindAll("Second", SearchOptions.None)[0].Start);
+        Assert.True(paragraph.Range.Contains(server.Document.Shapes[0].Range.Start));
+    }
+
+    [Theory]
+    [InlineData("1 0 0 1 72 700", "0 0 200 200", "")]
+    [InlineData("1 0 0 1 72 700", "-20 -20 200 200", "")]
+    [InlineData("2 0 0 2 72 695", "0 0 200 200", "")]
+    [InlineData("1 0 0 1 52 680", "0 0 200 200", "/Matrix[1 0 0 1 20 20]")]
+    public void Text_in_a_form_stands_where_it_is_drawn(string place, string box, string matrix)
+    {
+        const string form = "BT /F 10 Tf 5 5 Td (inside) Tj ET";
+        using var pdf = RawPdf.Make(null, "/Resources<</Font<</F 3 0 R>>/XObject<</Fm 5 0 R>>>>", "",
+            [$"<</Type/XObject/Subtype/Form/BBox[{box}]{matrix}/Resources<</Font<</F 3 0 R>>>>/Length {form.Length}>>stream\n{form}\nendstream"],
+            RawPdf.Text("above", 72, 760) + $"q {place} cm /Fm Do Q " + RawPdf.Text("beside", 300, 705) + RawPdf.Text("below", 72, 600));
+        using var server = Load(PdfToDocumentConverter.Convert(pdf));
+        Assert.Equal("above|inside\tbeside|below", server.Text.Trim().ReplaceLineEndings("|"));
+    }
+
+    [Fact]
+    public void Text_in_a_form_that_is_turned_back_is_ordinary_text()
+    {
+        // The form turns its text a quarter to the left, and the page draws the form a quarter to the right.
+        const string form = "BT /F 10 Tf 0 1 -1 0 0 0 Tm (Upright text) Tj ET";
+        using var pdf = RawPdf.Make(null, "/Resources<</Font<</F 3 0 R>>/XObject<</Fm 5 0 R>>>>", "",
+            [$"<</Type/XObject/Subtype/Form/BBox[-20 -20 200 200]/Resources<</Font<</F 3 0 R>>>>/Length {form.Length}>>stream\n{form}\nendstream"],
+            "q 0 -1 1 0 72 700 cm /Fm Do Q " + RawPdf.Text("Beside it", 200, 700));
+        using var server = Load(PdfToDocumentConverter.Convert(pdf));
+        Assert.Equal("Upright text\tBeside it", server.Text.Trim());
     }
 
     [Fact]

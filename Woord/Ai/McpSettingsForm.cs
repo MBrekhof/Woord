@@ -14,16 +14,19 @@ public sealed class McpSettingsForm : XtraForm
     readonly LabelControl status = new() { Dock = DockStyle.Fill, AutoSizeMode = LabelAutoSizeMode.None, AutoEllipsis = true };
     readonly TableLayoutPanel fields = new() { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(12, 0, 0, 0) };
     readonly CancellationTokenSource closing = new();
+    readonly McpConnections mcp;
     bool showing;
 
     public List<McpServerSettings> Servers { get; }
     McpServerSettings? Current => list.SelectedIndex >= 0 ? Servers[list.SelectedIndex] : null;
 
-    public McpSettingsForm(IEnumerable<McpServerSettings> servers)
+    public McpSettingsForm(IEnumerable<McpServerSettings> servers, McpConnections mcp)
     {
+        this.mcp = mcp;
         Servers = [.. servers];
         Text = "MCP servers";
         AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96, 96);
         ClientSize = new Size(760, 380);
         MinimumSize = new Size(640, 360);
         StartPosition = FormStartPosition.CenterParent;
@@ -118,7 +121,7 @@ public sealed class McpSettingsForm : XtraForm
         Tell("Connecting...");
         try
         {
-            var tools = await Task.Run(() => McpConnections.TryAsync(current, closing.Token));
+            var tools = await Task.Run(() => mcp.TryAsync(current, closing.Token));
             if (!IsDisposed) Tell(Current != current ? "" : tools.Count == 0 ? "Connected, but this server has no tools." : $"Connected, {tools.Count} tools: {string.Join(", ", tools)}");
         }
         catch (Exception e) { if (!IsDisposed && !closing.IsCancellationRequested) Tell(Current == current ? e.Message : "", error: true); }

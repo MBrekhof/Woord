@@ -8,3 +8,5 @@
 | AI-001 | 1 diff | 5/7/6 (high/medium/low) | 18 / 0, 3 carded | 1085 s, 332,814 tokens | no | With merge data chosen, an AI edit deleted the wrong characters |
 | MCP-001 | 1 diff | 1/4/6 (high/medium/low) | 11 / 0 | 431 s, 168,122 tokens | no | A server could hide in the approval dialog what a call sends |
 | XLS-001 | 1 diff | 3/1/2 (high/medium/low) | 6 / 0 | 682 s, 241,778 tokens | no | Answering Yes to the save question saved the file but never closed the window |
+| REV-001: AI, MCP, Excel as built | 1 implementation | 6/5/1 | 8 / 3, 1 accepted risk | 996 s, 328,601 tokens | no | After closing the window, Woord could still start an MCP server that nobody stops |
+| REV-001: PDF, mail merge as built | 1 implementation | 8/7/1 | 12 / 2, 2 accepted risk | 1180 s, 403,042 tokens | no | Signatures on a scanned letter disappeared without a word |

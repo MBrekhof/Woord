@@ -42,7 +42,7 @@ namespace Woord
             var sheet = Button("New Spreadsheet", "export/exporttoxlsx;Svg", "Open an empty Excel file in a window of its own", () => Program.OpenWindow(Program.NewSheet));
             commonRibbonPageGroup1.ItemLinks.Insert(3, sheet); // after New
 
-            siStatus.Caption = "";
+            siStatus.Caption = settings.Problem ?? "";
             siInfo.Visibility = BarItemVisibility.Never;
             cancelItem.ItemClick += (_, _) => busy?.Cancel();
             ribbonStatusBar.ItemLinks.Add(cancelItem);
@@ -57,8 +57,11 @@ namespace Woord
                 new CommandFactory(richEditControl, richEditControl.GetService<IRichEditCommandFactoryService>()!, ShowOpenDialog));
             richEditControl.DocumentClosing += (_, e) => e.Cancel = !ConfirmClose();
             richEditControl.DocumentLoaded += (_, _) => { chat?.Stop(); RefreshRecord(); ShowTitle(title); };
-            richEditControl.EmptyDocumentCreated += (_, _) => { chat?.Stop(); siStatus.Caption = ""; ShowTitle(null); };
+            var save = richEditControl.Options.DocumentSaveOptions;
+            var newName = save.DefaultFileName;
+            richEditControl.EmptyDocumentCreated += (_, _) => { chat?.Stop(); siStatus.Caption = ""; save.DefaultFileName = newName; ShowTitle(null); };
             richEditControl.ModifiedChanged += (_, _) => ShowTitle(title);
+            save.Changed += (_, e) => { if (e.Name == nameof(save.CurrentFileName)) ShowTitle(title); }; // Save As
             ShowTitle(null);
 
             // Double-click / "Open with" passes the file as the first argument.
@@ -85,6 +88,8 @@ namespace Woord
         {
             if (SheetForm.IsSheet(path)) { Program.OpenWindow(path); return; } // the document here stays open
             if (busy != null) return; // one at a time
+            chat?.Stop(); // it was about the document that is open now, and converting a PDF takes a while
+            var before = title;
             try
             {
                 if (PdfToDocumentConverter.IsPdf(path)) await OpenPdf(path);
@@ -95,11 +100,13 @@ namespace Woord
                     siStatus.Caption = "";
                 }
             }
-            catch (OperationCanceledException) { siStatus.Caption = "Cancelled"; }
+            catch (OperationCanceledException) { if (!IsDisposed) siStatus.Caption = "Cancelled"; }
             catch (Exception e)
             {
+                if (IsDisposed) return;
                 siStatus.Caption = "";
-                if (!IsDisposed) XtraMessageBox.Show(this, $"{Path.GetFileName(path)} could not be opened.\n\n{e.Message}", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ShowTitle(before);
+                XtraMessageBox.Show(this, $"{Path.GetFileName(path)} could not be opened.\n\n{e.Message}", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -130,6 +137,7 @@ namespace Woord
                 richEditControl.Modified = true;
                 ShowTitle(Path.GetFileNameWithoutExtension(path) + " (converted)"); // also the name for Export, so not that of the source
             });
+            if (IsDisposed) return;
             siStatus.Caption = string.Join("  ", [
                 $"Converted {result!.Pages} page{(result.Pages == 1 ? "" : "s")}{(result.RecognizedPages > 0 ? $", {result.RecognizedPages} read from scans" : "")}.",
                 .. result.Notes]);
@@ -154,14 +162,12 @@ namespace Woord
             }
         }
 
-        /// <summary>Changes the settings as they are on disk now: another Woord window may have saved some too.</summary>
         void SaveSettings(Action<AppSettings> change)
         {
-            settings = AppSettings.Load();
-            change(settings);
-            try { settings.Save(); }
+            try { settings = AppSettings.Update(change); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
+                change(settings); // in this window it counts anyway
                 XtraMessageBox.Show(this, $"The settings could not be saved.\n\n{e.Message}", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
@@ -215,6 +221,7 @@ namespace Woord
         {
             base.OnFormClosing(e);
             if (e.Cancel) return;
+            chat?.Stop(); // or it could go on changing the document behind the question
             e.Cancel = !ConfirmClose();
             if (!e.Cancel) busy?.Cancel();
         }

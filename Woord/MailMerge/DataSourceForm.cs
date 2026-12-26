@@ -37,6 +37,7 @@ public sealed class DataSourceForm : XtraForm
         Source = source;
         Text = "Mail merge data";
         AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96, 96);
         ClientSize = new Size(760, 620);
         MinimumSize = new Size(560, 480);
         StartPosition = FormStartPosition.CenterParent;

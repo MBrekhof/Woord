@@ -215,6 +215,46 @@ public sealed class MailMergeTests : IDisposable
     }
 
     [Fact]
+    public void Cancel_while_the_file_is_written_leaves_the_old_file()
+    {
+        var path = Path.Combine(folder, "letters.docx");
+        File.WriteAllText(path, "mine");
+        using var server = new RichEditDocumentServer { Text = "new" };
+        Assert.ThrowsAny<OperationCanceledException>(() => MergeOutput.Save(server, path, overwrite: true, new CancellationToken(canceled: true)));
+        Assert.Equal("mine", File.ReadAllText(path));
+        Assert.Single(Directory.GetFiles(folder));
+    }
+
+    [Fact]
+    public void Numbered_lists_start_again_in_every_letter()
+    {
+        using var server = new RichEditDocumentServer();
+        var d = server.Document;
+        d.AppendText("first\nsecond");
+        var list = d.AbstractNumberingLists.Add();
+        list.NumberingType = NumberingType.Simple;
+        list.Levels[0].DisplayFormatString = "{0}.";
+        d.NumberingLists.Add(0);
+        foreach (var p in d.Paragraphs) p.ListIndex = 0;
+        var path = Path.Combine(folder, "lists.docx");
+        MergeOutput.OneFile(server.SaveDocument(DocumentFormat.OpenXml), People(), path);
+        using var merged = new RichEditDocumentServer();
+        merged.LoadDocument(path);
+        Assert.Equal(3, merged.Text.Split("1.").Length - 1);
+        Assert.DoesNotContain("3.", merged.Text);
+    }
+
+    [Fact]
+    public async Task A_database_file_may_have_an_equals_sign_in_its_name()
+    {
+        var source = Database();
+        var path = Path.Combine(folder, "a=1.db");
+        SqliteConnection.ClearAllPools();
+        File.Copy(source.ConnectionString, path);
+        Assert.Equal(3, (await (source with { ConnectionString = path, Query = "SELECT * FROM \"My Table\"" }).LoadAsync()).Rows.Count);
+    }
+
+    [Fact]
     public void Dates_in_file_names_are_readable()
     {
         var t = new DataTable();
@@ -291,6 +331,28 @@ public sealed class MailMergeTests : IDisposable
         var name = MergeOutput.FileName("{Name}", t.Rows[0], 0);
         Assert.Equal(expected.Trim('.'), name);
         Assert.Equal(folder, Path.GetDirectoryName(Path.GetFullPath(Path.Combine(folder, name + ".docx"))));
+    }
+
+    [Fact]
+    public void Windows_that_save_settings_at_the_same_time_keep_each_others()
+    {
+        var path = Path.Combine(folder, "settings.json");
+        Parallel.For(0, 40, i => AppSettings.Update(s => s.AiProfiles.Add(new() { Model = $"{i}" }), path));
+        Assert.Equal(40, AppSettings.Load(path).AiProfiles.Count);
+        Assert.Equal([path], Directory.GetFiles(folder));
+    }
+
+    [Fact]
+    public void Settings_that_cannot_be_read_are_not_replaced()
+    {
+        var path = Path.Combine(folder, "settings.json");
+        new AppSettings { Skin = "mine" }.Save(path);
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Delete)) // the lock of a backup program: replacing would work
+        {
+            Assert.NotNull(AppSettings.Load(path).Problem);
+            Assert.Throws<IOException>(() => AppSettings.Update(s => s.SkinPalette = "x", path));
+        }
+        Assert.Equal(("mine", null), (AppSettings.Load(path).Skin, AppSettings.Load(path).Problem));
     }
 
     [Fact]

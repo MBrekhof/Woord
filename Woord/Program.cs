@@ -23,9 +23,7 @@ namespace Woord
 
             // Every window is a process, so a skin that is not remembered would only change one of them.
             if ((skin, palette) == (look.SkinName, look.ActiveSvgPaletteName)) return;
-            settings = AppSettings.Load();
-            (settings.Skin, settings.SkinPalette) = (look.SkinName, look.ActiveSvgPaletteName);
-            try { settings.Save(); }
+            try { AppSettings.Update(s => (s.Skin, s.SkinPalette) = (look.SkinName, look.ActiveSvgPaletteName)); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // only a preference
         }
 

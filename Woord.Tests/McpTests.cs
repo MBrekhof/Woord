@@ -189,8 +189,46 @@ public sealed class McpTests : IAsyncDisposable
         var process = System.Diagnostics.Process.GetProcessById(int.Parse(File.ReadAllText(file)));
         await connections.DisposeAsync();
         Assert.True(process.WaitForExit(1000));
-        Assert.Empty(await tools);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => tools);
         File.Delete(file);
+    }
+
+    [Fact]
+    public async Task Closing_while_connecting_starts_no_other_server()
+    {
+        servers.Insert(0, new() { Name = "silent", Target = "powershell -NoProfile -Command \"Start-Sleep 60\"" });
+        var tools = Tools();
+        await Task.Delay(1000);
+        await connections.DisposeAsync();
+        await Record.ExceptionAsync(() => tools);
+        Assert.Equal(["connecting to silent"], reports.Where(r => r.StartsWith("connecting")));
+        await Assert.ThrowsAsync<ObjectDisposedException>(Tools);
+    }
+
+    [Fact]
+    public async Task Two_questions_at_once_start_a_server_once()
+    {
+        var both = await Task.WhenAll(Tools(), Tools());
+        var ids = new List<string>();
+        foreach (var tools in both) ids.Add($"{await tools.Cast<AIFunction>().Single(t => t.Name == "my_server__id").InvokeAsync(new())}");
+        Assert.Equal(ids[0], ids[1]);
+        Assert.Single(reports);
+    }
+
+    [Fact]
+    public async Task Approval_for_the_session_ends_when_the_tool_is_no_longer_read_only()
+    {
+        using var web = new WebServer { ReadOnly = true };
+        servers[0] = new() { Name = "web", Target = web.Url };
+        answer = Approval.Session;
+        await Call("web__ask");
+        await Call("web__ask");
+        Assert.Single(asked);
+        web.ReadOnly = false;
+        web.Restart();
+        await Assert.ThrowsAnyAsync<Exception>(() => Call("web__ask"));
+        await Call("web__ask");
+        Assert.Equal(2, asked.Count);
     }
 
     [Fact]
@@ -210,6 +248,7 @@ public sealed class McpTests : IAsyncDisposable
     {
         readonly HttpListener listener = new();
         int session = 1;
+        public bool ReadOnly { get; set; }
         public string Url { get; }
         public ConcurrentBag<string?> Authorization { get; } = [];
 
@@ -251,7 +290,7 @@ public sealed class McpTests : IAsyncDisposable
             object? result = method switch
             {
                 "initialize" => new { protocolVersion = "2025-06-18", capabilities = new { tools = new { } }, serverInfo = new { name = "web", version = "1" } },
-                "tools/list" => new { tools = new[] { new { name = "ask", inputSchema = new { type = "object" } } } },
+                "tools/list" => new { tools = new[] { new { name = "ask", inputSchema = new { type = "object" }, annotations = new { readOnlyHint = ReadOnly } } } },
                 "tools/call" => new { content = new[] { new { type = "text", text = $"answer {session}" } } },
                 _ => null
             };

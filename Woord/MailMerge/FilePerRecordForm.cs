@@ -19,6 +19,7 @@ public sealed class FilePerRecordForm : XtraForm
     {
         Text = $"One file for each of the {records.Rows.Count} records";
         AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96, 96);
         ClientSize = new Size(520, 220);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;

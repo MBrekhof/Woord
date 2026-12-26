@@ -14,9 +14,9 @@ static class ScanPictures
 
     /// <summary>
     /// The areas, in points, that hold something else than text. Null when the page is not dark on light: that is a
-    /// photo, not a sheet of paper. Thin drawings (ruling lines, signatures) are too faint to be told from noise.
+    /// photo, not a sheet of paper. Thin drawings count when there is no text in them: a signature, but not a grid of lines.
     /// </summary>
-    public static List<RectangleF>? Find(Bitmap render, SizeF page, IEnumerable<RectangleF> text)
+    public static List<RectangleF>? Find(Bitmap render, SizeF page, IReadOnlyCollection<RectangleF> text)
     {
         var scale = Math.Min(1, 1200 / Math.Max(page.Width, page.Height)); // pixels per point
         int width = Math.Max(1, (int)(page.Width * scale)), height = Math.Max(1, (int)(page.Height * scale));
@@ -38,9 +38,13 @@ static class ScanPictures
         }
 
         return Areas()
-            .Where(a => a.Width >= SmallestSide * scale && a.Height >= SmallestSide * scale && Ink(a) >= a.Width * a.Height * SmallestDensity)
+            .Where(a => a.Width >= SmallestSide * scale && a.Height >= SmallestSide * scale && Ink(a) >= a.Width * a.Height * SmallestDensity || IsSignature(a))
             .Select(a => new RectangleF(a.X / scale, a.Y / scale, a.Width / scale, a.Height / scale))
             .ToList();
+
+        // Wide and high enough to be neither a speck nor a line that is a bit askew.
+        bool IsSignature(Rectangle a) => a.Width >= SmallestSide * scale && a.Height >= 3 * Cell && a.Width < a.Height * 12 && Ink(a) >= 60
+            && !text.Any(t => a.Contains((int)((t.X + t.Width / 2) * scale), (int)((t.Y + t.Height / 2) * scale)));
 
         void Erase(Rectangle r)
         {

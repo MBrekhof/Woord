@@ -250,6 +250,47 @@ public class DocumentToolsTests
         Assert.Equal("Go |Head| now. Or rather later.", Lines(editor));
     });
 
+    [Theory]
+    [InlineData("\n", "Go | now. Or rather later, that is plenty of text after the link.")]
+    [InlineData("# Head\n", "Go |Head| now. Or rather later, that is plenty of text after the link.")]
+    public void A_line_end_in_place_of_a_link(string replacement, string expected) => With("Go here now. Or rather later, that is plenty of text after the link.", async (editor, call) =>
+    {
+        editor.Document.Hyperlinks.Create(editor.Document.CreateRange(3, 4)).NavigateUri = "https://example.com/a/long/address";
+        call("replace_text", new { find = "here", replacement });
+        Assert.Equal(expected, Lines(editor));
+    });
+
+    [Fact]
+    public void A_heading_in_place_of_a_link_at_the_end() => With("Go here", async (editor, call) =>
+    {
+        editor.Document.Hyperlinks.Create(editor.Document.CreateRange(3, 4)).NavigateUri = "https://example.com/a/long/address";
+        call("replace_text", new { find = "here", replacement = "# Head\n" });
+        Assert.Equal("Go |Head", Lines(editor));
+    });
+
+    [Theory]
+    [InlineData("Hello\r\nworld", "\n", " ", "Hello world")]
+    [InlineData("One\r\nTwo", "\n", "\n\n", "One||Two")]
+    [InlineData("One\r\n\r\n\r\nTwo", "\n\n\n", "\n\n", "One||Two")]
+    public void Line_ends_as_the_text_to_find(string text, string find, string replacement, string expected) => With(text, async (editor, call) =>
+    {
+        Assert.Equal("Replaced.", call("replace_text", new { find, replacement }));
+        Assert.Equal(expected, Lines(editor));
+        UndoesInOneStep(editor, text.ReplaceLineEndings("|"));
+    });
+
+    [Fact]
+    public void Text_that_was_deleted_with_tracked_changes_is_not_found() => With("One two three.", async (editor, call) =>
+    {
+        editor.Document.TrackChanges.Enabled = true;
+        editor.Document.Delete(editor.Document.CreateRange(4, 4));
+        Assert.Equal("1: One three.", call("read_document", null).Trim());
+        Assert.StartsWith("Error", call("replace_text", new { find = "two", replacement = "2" }));
+        Assert.Equal("Replaced.", call("replace_text", new { find = "One three", replacement = "All" }));
+        editor.Document.Revisions.AcceptAll();
+        Assert.Equal("All.", Lines(editor));
+    });
+
     [Fact]
     public void Several_selections() => With("One two three.", async (editor, call) =>
     {

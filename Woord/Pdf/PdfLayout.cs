@@ -5,7 +5,11 @@ namespace Woord.Pdf;
 
 /// <summary>A piece of text as the PDF draws it. Coordinates are points, origin top-left (y grows downwards).</summary>
 public sealed record TextAtom(string Text, RectangleF Box, float Baseline, string Font, float Size,
-    bool Bold, bool Italic, bool Underline, bool Strikeout, Color Color, float LineHeight = 0, int Script = 0);
+    bool Bold, bool Italic, bool Underline, bool Strikeout, Color Color, float LineHeight = 0, int Script = 0)
+{
+    /// <summary>Text recognition was far from sure: it may be a drawing, such as a signature.</summary>
+    public bool Doubtful { get; init; }
+}
 
 public sealed record RuleLine(float X1, float Y1, float X2, float Y2)
 {
@@ -170,7 +174,7 @@ public static partial class PdfLayout
     static List<Line> BuildLines(IEnumerable<TextAtom> atoms)
     {
         var lines = new List<Line>();
-        foreach (var atom in AttachScripts(atoms.Where(a => !string.IsNullOrWhiteSpace(a.Text)).ToList()).OrderBy(a => a.Baseline))
+        foreach (var atom in AttachScripts(atoms.Where(a => !string.IsNullOrWhiteSpace(Clean(a.Text))).ToList()).OrderBy(a => a.Baseline))
         {
             // The tolerance follows the smaller font: a large title must not swallow the small lines beside it.
             var line = lines.LastOrDefault(l => Math.Abs(l.Baseline - atom.Baseline) <= Math.Min(l.Size, atom.Size) * 0.2f);
@@ -210,7 +214,7 @@ public static partial class PdfLayout
         foreach (var atom in line.Atoms)
         {
             // A bullet belongs to the text behind it, however wide the gap.
-            var bullet = current is { Atoms: [{ Text: var only }] } && only.Trim().Length <= 3 && ListMarker().IsMatch(only + " ") && atom.Box.X - current.Right < line.Size * 3;
+            var bullet = current is { Atoms: [{ Text: var only }] } && only.Trim().Length <= 3 && ListMarker().IsMatch(only + " ") && atom.Box.X - current.Right < Math.Max(line.Size * 3, 40); // half an inch is a common indent
             if (current == null || atom.Box.X - current.Right > limit && !bullet)
             {
                 if (current != null) yield return current;
@@ -243,18 +247,35 @@ public static partial class PdfLayout
 
         // Full-width text above or below columns hides the gutter: take the largest run of lines that has one apart.
         var rows = lines.OrderBy(l => Middle(l.Box)).ToList();
-        for (var size = rows.Count - 1; !inColumn && size >= 4 && rows.Count <= 200; size--) // ponytail: O(n^4) worst case, hence the cap
-            for (var start = 0; start + size <= rows.Count; start++)
-            {
-                if (start > 0 && Middle(rows[start].Box) - Middle(rows[start - 1].Box) < 1
-                    || start + size < rows.Count && Middle(rows[start + size].Box) - Middle(rows[start + size - 1].Box) < 1) continue; // cuts through a row
-                if (FindGutter(rows.GetRange(start, size)) == null) continue;
-                var at = start > 0 ? start : size;
-                return SplitAtHeight(lines, boxes, (Middle(rows[at - 1].Box) + Middle(rows[at].Box)) / 2, inColumn);
-            }
+        foreach (var (start, size) in inColumn ? [] : Runs(rows))
+        {
+            if (start > 0 && Middle(rows[start].Box) - Middle(rows[start - 1].Box) < 1
+                || start + size < rows.Count && Middle(rows[start + size].Box) - Middle(rows[start + size - 1].Box) < 1) continue; // cuts through a row
+            if (FindGutter(rows.GetRange(start, size)) == null) continue;
+            var at = start > 0 ? start : size;
+            return SplitAtHeight(lines, boxes, (Middle(rows[at - 1].Box) + Middle(rows[at].Box)) / 2, inColumn);
+        }
 
         var paragraphs = BuildParagraphs(lines, boxes);
         return [.. paragraphs.Concat(boxes).OrderBy(b => b.Box.Y)];
+    }
+
+    /// <summary>Runs of lines that may have columns, longest first. On a full page only those between lines that cross a left edge.</summary>
+    static IEnumerable<(int Start, int Size)> Runs(List<Line> rows)
+    {
+        if (rows.Count <= 120)
+            return from size in Enumerable.Range(4, Math.Max(0, rows.Count - 4)).Reverse()
+                   from start in Enumerable.Range(0, rows.Count - size + 1)
+                   select (start, size);
+        var runs = new HashSet<(int Start, int Size)>();
+        foreach (var x in rows.Select(l => MathF.Round(l.Box.X) - 4).Distinct())
+            for (int i = 0, start = 0; i <= rows.Count; i++)
+            {
+                if (i < rows.Count && !(rows[i].Box.X < x && rows[i].Right > x)) continue;
+                if (i - start >= 4 && i - start < rows.Count) runs.Add((start, i - start));
+                start = i + 1;
+            }
+        return runs.OrderByDescending(r => r.Size).ThenBy(r => r.Start);
     }
 
     static List<Block> SplitAtHeight(List<Line> lines, List<Block> boxes, float y, bool inColumn) =>
@@ -317,22 +338,36 @@ public static partial class PdfLayout
     static (float X, bool Prose)? FindGutter(List<Line> lines)
     {
         if (lines.Count < 4) return null;
-        var spans = lines.Select(l => (l.Box.X, l.Right)).OrderBy(s => s.X).ToList();
-        var reach = spans[0].Right;
-        foreach (var (x, right) in spans.Skip(1))
+        var sorted = lines.OrderBy(l => l.Box.X).ToList();
+        var gutters = new List<float>();
+        var columns = new List<List<Line>> { new() };
+        var reach = sorted[0].Right;
+        foreach (var line in sorted)
         {
-            if (x - reach > 8)
+            if (line.Box.X - reach > 8)
             {
-                var middle = (x + reach) / 2;
-                var a = lines.Where(l => l.Box.X < middle).ToList();
-                var b = lines.Where(l => l.Box.X >= middle).ToList();
-                if (IsProse(a) && IsProse(b)) return (middle, true);
-                if (Independent(a, b)) return (middle, false);
+                gutters.Add((line.Box.X + reach) / 2);
+                columns.Add([]);
             }
-            reach = Math.Max(reach, right);
+            columns[^1].Add(line);
+            reach = Math.Max(reach, line.Right);
+        }
+        var prose = columns.Select(IsProse).ToList();
+        for (var i = 0; i < gutters.Count; i++)
+        {
+            var a = columns.Take(i + 1).SelectMany(c => c).ToList();
+            var b = columns.Skip(i + 1).SelectMany(c => c).ToList();
+            if ((IsProse(a) || prose.Take(i + 1).All(p => p)) && (IsProse(b) || prose.Skip(i + 1).All(p => p))) return (gutters[i], true);
+            if (Independent(a, b)) return (gutters[i], false);
+            if (prose[i] && i + 1 == gutters.Count && IsShortColumn(columns[i], b)) return (gutters[i], true);
         }
         return null;
     }
+
+    /// <summary>The last column of an article may stop after a few lines, which run level with those of the column before it.</summary>
+    static bool IsShortColumn(List<Line> full, List<Line> last) =>
+        last.Count < 4 && last.Average(l => l.Atoms.Sum(a => a.Text.Length)) > 18
+        && full.OrderBy(l => l.Baseline).Zip(last.OrderBy(l => l.Baseline)).All(p => Math.Abs(p.First.Baseline - p.Second.Baseline) < 2);
 
     static bool Independent(List<Line> a, List<Line> b)
     {
@@ -347,7 +382,11 @@ public static partial class PdfLayout
         return shared <= few.Count * 0.34f;
     }
 
-    static bool IsListItem(Line line) => ListMarker().IsMatch(LineText(line));
+    static bool IsListItem(Line line)
+    {
+        var text = LineText(line);
+        return ListMarker().Match(text) is { Success: true } mark && !string.IsNullOrWhiteSpace(text[mark.Length..]);
+    }
 
     static bool IsProse(List<Line> lines)
     {
@@ -446,7 +485,7 @@ public static partial class PdfLayout
         if (gap > expected * 1.3f) return true;
         if (Math.Abs(last.Size - next.Size) > last.Size * 0.1f) return true;
         if (last.Atoms.All(a => a.Bold) != next.Atoms.All(a => a.Bold) && group.All(l => l.Atoms.All(a => a.Bold))) return true;
-        if (ListMarker().IsMatch(LineText(next))) return true;
+        if (ListMarker().IsMatch(LineText(next)) || Leader().IsMatch(LineText(last))) return true;
 
         // The next word would still have fitted on the previous line, so the author ended the paragraph there.
         var centered = Math.Abs((last.Box.X + last.Right) - (next.Box.X + next.Right)) < 6 && Math.Abs(last.Box.X - next.Box.X) > 3;
@@ -520,8 +559,12 @@ public static partial class PdfLayout
 
     static string LineText(Line line) => string.Concat(line.Atoms.Select(a => a.Text));
 
-    [GeneratedRegex(@"^\s*([\u2022\u25CF\u25AA\u25E6\uF0B7\uF0A7\u2023\u2013]|-\s|\(?\d{1,3}[.)]\s|\(?[a-zA-Z][.)]\s)")]
+    [GeneratedRegex(@"^\s*([\u2022\u25CF\u25AA\u25E6\uF0B7\uF0A7\u2023]|[-\u2013]\s|\(?\d{1,3}[.)]\s|\(?[a-zA-Z][.)]\s)")]
     private static partial Regex ListMarker();
+
+    /// <summary>The end of a line in a table of contents: dots and a page number.</summary>
+    [GeneratedRegex(@"(\.\s?){4,}\s*[\divxlc]+\s*$", RegexOptions.IgnoreCase)]
+    private static partial Regex Leader();
 
     /// <summary>Joins atoms into runs of equal formatting and puts back the spaces a PDF usually leaves out.</summary>
     sealed class RunBuilder
@@ -742,8 +785,12 @@ public static partial class PdfLayout
         {
             body[i] = [];
             var height = pages[i].Size.Height;
+            // The top row of a table repeats on every page too, but belongs to the table.
+            var tables = FindTables(pages[i].Rules, pages[i].Text, out _).Select(t => t.Box)
+                .Where(t => t.Bottom > height * 0.12f && t.Y < height * 0.88f).ToList();
             foreach (var line in BuildLines(pages[i].Text))
-                if (line.Box.Bottom >= height * 0.12f && line.Box.Y <= height * 0.88f) body[i].Add(line);
+                if (line.Box.Bottom >= height * 0.12f && line.Box.Y <= height * 0.88f
+                    || tables.Any(t => t.Contains(line.Box.X + line.Box.Width / 2, Middle(line.Box)))) body[i].Add(line);
                 else
                 {
                     var text = LineText(line);
@@ -758,7 +805,13 @@ public static partial class PdfLayout
             // A pattern that holds for most pages is among the first few, so there is no need to try them all.
             var (pattern, lines) = group.Select(c => c.Pattern).DistinctBy(p => string.Join(' ', p)).Take(20)
                 .Select(p => (p, group.Where(c => c.Fits(p)).ToList())).MaxBy(p => p.Item2.Count);
-            if (lines.Select(c => c.Page).Distinct().Count() is var n && n >= 2 && n > pages.Count * 0.5) running.Add((pattern, lines));
+            var on = lines.Select(c => c.Page).ToHashSet();
+            if (on.Count < 2 || on.Count <= pages.Count * 0.5) continue;
+            // Another text in the same place on more than a stray page: the title of a chapter, which is not that of all pages.
+            var place = lines[0].Line;
+            var others = candidates.Where(c => c.Page > 0 && !on.Contains(c.Page) && Math.Abs(c.Line.Baseline - place.Baseline) < 3
+                && c.Line.Box.X < place.Right && c.Line.Right > place.Box.X).Select(c => c.Page).Distinct().Count();
+            if (others <= pages.Count * 0.2) running.Add((pattern, lines));
         }
         foreach (var c in candidates.Except(running.SelectMany(r => r.Lines))) body[c.Page].Add(c.Line);
 

@@ -31,7 +31,8 @@ Known limit: the adapter drops Claude's thinking blocks between two tool calls. 
 reasoning; the way out is an adapter of our own on `TornadoApi.Chat`.
 
 **D2. Provider profiles.** Settings hold a list of profiles (provider, model, API key, address of an own server) and the
-active one; the ribbon has a drop-down to switch. Stored as plain JSON in `%APPDATA%\Woord\settings.json`. No encryption:
+active one; the ribbon has a drop-down to switch. Stored as plain JSON in `%APPDATA%\Woord\settings.json`; every window is a
+process of its own, so they save one at a time (`AppSettings.Update`). No encryption:
 this is the owner's standing rule for app credentials.
 
 **D3. Chat panel.** A panel on the right built from native controls (a read-only RichEditControl for the conversation, a
@@ -62,7 +63,7 @@ user owns the connection.
 **D7. PDF to document.** `PdfToDocumentConverter` reads text, pictures, ruling lines and form values; `PdfLayout`
 rebuilds lines, paragraphs, columns, tables, headings, headers and footers from their positions; the converter writes
 the result. Every way to open a file goes through `Form1.OpenFile`, which recognises a PDF by its first bytes. Scanned
-pages go through OCR (`DevExpress.Docs.Ocr`, offline); `ScanPictures` cuts photos and logos out of the scan. A page that
+pages go through OCR (`DevExpress.Docs.Ocr`, offline); `ScanPictures` cuts photos, logos and signatures out of the scan. A page that
 cannot be read stays a picture and the status bar says so. Not converted: drawings and lines outside tables, coloured
 backgrounds. All pages get the size of page 1.
 

@@ -11,6 +11,7 @@ public sealed class ApprovalForm : XtraForm
     {
         Text = "Allow this tool?";
         AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96, 96);
         ClientSize = new Size(560, 360);
         MinimumSize = new Size(440, 280);
         StartPosition = FormStartPosition.CenterParent;
@@ -20,7 +21,7 @@ public sealed class ApprovalForm : XtraForm
         // or push it out of the window.
         LabelControl Line(string text, int height, bool wrap = false)
         {
-            var label = new LabelControl { Dock = DockStyle.Fill, AutoSizeMode = LabelAutoSizeMode.None, Height = LogicalToDeviceUnits(height), AutoEllipsis = true, AllowHtmlString = false, UseMnemonic = false, Text = text };
+            var label = new LabelControl { Dock = DockStyle.Fill, AutoSizeMode = LabelAutoSizeMode.None, Height = height, AutoEllipsis = true, AllowHtmlString = false, UseMnemonic = false, Text = text };
             label.Appearance.TextOptions.WordWrap = wrap ? DevExpress.Utils.WordWrap.Wrap : DevExpress.Utils.WordWrap.NoWrap;
             label.Appearance.TextOptions.VAlignment = DevExpress.Utils.VertAlignment.Top;
             label.Appearance.Options.UseTextOptions = true;

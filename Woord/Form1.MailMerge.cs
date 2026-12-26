@@ -76,8 +76,7 @@ namespace Woord
         {
             if (records == null) return;
             MergeOptions.ViewMergedData = false;
-            ShowRecord(MergeOptions.ActiveRecord);
-        }
+            ShowRecord(MergeOptions.ActiveRecord);        }
 
         void ShowMergeState()
         {
@@ -134,13 +133,14 @@ namespace Woord
             try
             {
                 await RunBusy(async cancellation => result = await merge(text => { if (busy != null) siStatus.Caption = text; }, cancellation));
-                siStatus.Caption = result;
+                if (!IsDisposed) siStatus.Caption = result;
             }
-            catch (OperationCanceledException) { siStatus.Caption = "Cancelled. Files that were already written are still there."; }
+            catch (OperationCanceledException) { if (!IsDisposed) siStatus.Caption = "Cancelled. Files that were already written are still there."; }
             catch (Exception e)
             {
+                if (IsDisposed) return;
                 siStatus.Caption = "";
-                if (!IsDisposed) XtraMessageBox.Show(this, $"The merge stopped.\n\n{e.Message}", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                XtraMessageBox.Show(this, $"The merge stopped.\n\n{e.Message}", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
     }

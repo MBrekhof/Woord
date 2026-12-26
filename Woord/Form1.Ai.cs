@@ -88,7 +88,7 @@ namespace Woord
 
         void ShowMcpSettings()
         {
-            using var form = new McpSettingsForm(settings.McpServers);
+            using var form = new McpSettingsForm(settings.McpServers, mcp);
             if (form.ShowDialog(this) != DialogResult.OK) return;
             SaveSettings(s => s.McpServers = form.Servers);
             mcp.Retry();

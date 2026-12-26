@@ -72,7 +72,7 @@ public sealed partial record MergeSource
     {
         if (bytes is [0xFF, 0xFE, ..] or [0xFE, 0xFF, ..]) return new StreamReader(new MemoryStream(bytes), detectEncodingFromByteOrderMarks: true).ReadToEnd();
         try { return new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes).TrimStart('\uFEFF'); }
-        catch (DecoderFallbackException) { return CodePagesEncodingProvider.Instance.GetEncoding(1252)!.GetString(bytes); }
+        catch (DecoderFallbackException) { return CodePagesEncodingProvider.Instance.GetEncoding(0) is { } ansi and not UTF8Encoding ? ansi.GetString(bytes) : Encoding.Latin1.GetString(bytes); }
     }
 
     /// <summary>The delimiter that occurs equally often on the first lines, not counting quoted text.</summary>
@@ -107,7 +107,7 @@ public sealed partial record MergeSource
         SourceKind.SqlServer => new SqlConnection(ConnectionString),
         SourceKind.PostgreSql => new NpgsqlConnection(ConnectionString),
         // Just a file name will do, and never create a database by mistyping one.
-        SourceKind.Sqlite => new SqliteConnection(ConnectionString.Contains('=') ? ConnectionString
+        SourceKind.Sqlite => new SqliteConnection(ConnectionString.Contains('=') && !File.Exists(ConnectionString) ? ConnectionString
             : new SqliteConnectionStringBuilder { DataSource = ConnectionString.Trim().Trim('"'), Mode = SqliteOpenMode.ReadOnly }.ToString()),
         _ => throw new InvalidOperationException($"{Kind} is not a database")
     };
@@ -162,6 +162,7 @@ public sealed partial record MergeSource
     internal static object Printable(object value) => value switch
     {
         DateOnly date => date.ToDateTime(default),
+        DateTimeOffset { Offset.Ticks: 0 } moment => moment.LocalDateTime, // stored as UTC
         DateTimeOffset moment => moment.DateTime,
         DateTime { Kind: DateTimeKind.Utc } moment => moment.ToLocalTime(), // PostgreSQL's timestamptz
         _ => value

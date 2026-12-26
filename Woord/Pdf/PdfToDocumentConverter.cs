@@ -1,5 +1,6 @@
 using System.Drawing.Text;
 using System.Numerics;
+using System.Reflection;
 using DevExpress.Docs.Ocr;
 using DevExpress.Docs.Pdf;
 using DevExpress.Drawing;
@@ -24,7 +25,10 @@ public static class PdfToDocumentConverter
         using var stream = File.OpenRead(path);
         var head = new byte[1024]; // the header may be preceded by junk, readers look in the first KB
         var read = stream.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
-        return head.AsSpan(0, read).IndexOf("%PDF-"u8) >= 0;
+        var at = head.AsSpan(0, read).IndexOf("%PDF-"u8);
+        // Without the name to go by, it has to be at the start: a text about PDF files can mention it too.
+        return at == 0 || at > 0 && (Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase)
+            || head.AsSpan(0, at).IndexOfAnyExcept("\uFEFF \t\r\n"u8) < 0);
     }
 
     public static PdfConversion Convert(Stream pdf, string? password = null, IProgress<string>? progress = null,
@@ -40,8 +44,9 @@ public static class PdfToDocumentConverter
             progress?.Report($"Reading page {i + 1} of {document.Pages.Count}");
             var content = ReadPage(document.Pages[i]);
             pages.Add(content);
-            var scanned = content.Pictures.Any(p => Covers(p, content));
             var visible = content.Characters - content.HiddenCharacters;
+            // A scan may come in strips, or with margins; then only a few words (a stamp) may stand beside it.
+            var scanned = content.Pictures.Sum(p => Share(p, content)) > (visible < 80 ? 0.7f : Full);
             if (scanned && content.HiddenCharacters > visible) layered.Add(i);
             // A stamp or an envelope number on a scan is real text; it does not make the page a text page.
             else if (content.Characters == 0 ? content.Pictures.Count > 0 || content.HasUnreadable : scanned && visible < 200) scans.Add(i);
@@ -58,7 +63,11 @@ public static class PdfToDocumentConverter
             pages[i].Text.Clear();
             kept.Add(i);
         }
-        if (kept.Count > 0) notes.Add($"No text found on page {string.Join(", ", kept.Order().Select(i => i + 1))}, kept as a picture.");
+        foreach (var group in kept.Order().GroupBy(i => pages[i].Text.Count > 0))
+        {
+            var numbers = string.Join(", ", group.Select(i => i + 1));
+            notes.Add(group.Key ? $"Any text in the picture on page {numbers} was not read." : $"No text found on page {numbers}, kept as a picture.");
+        }
 
         progress?.Report("Building the document");
         var running = PdfLayout.TakeRunningText(pages);
@@ -74,34 +83,41 @@ public static class PdfToDocumentConverter
 
     // ---------------------------------------------------------------- reading
 
-    static bool Covers(PictureAtom picture, PageContent page) =>
-        picture.Box.Width * picture.Box.Height > page.Size.Width * page.Size.Height * 0.85f;
+    const float Full = 0.85f;
+
+    /// <summary>The part of the page that a picture covers.</summary>
+    static float Share(PictureAtom picture, PageContent page)
+    {
+        var box = RectangleF.Intersect(picture.Box, new RectangleF(PointF.Empty, page.Size));
+        return box.Width * box.Height / (page.Size.Width * page.Size.Height);
+    }
 
     /// <summary>PDF space has its origin bottom-left; ours is top-left, after page rotation.</summary>
-    static (Matrix3x2 ToPage, SizeF Size, int Angle) Space(Page page)
+    static (Matrix3x2 ToPage, SizeF Size) Space(Page page)
     {
-        var crop = page.CropBox.Width > 0 ? page.CropBox : page.MediaBox;
+        var crop = RectangleF.Intersect(page.CropBox, page.MediaBox);
+        if (crop.Width <= 0 || crop.Height <= 0) crop = page.MediaBox;
         return page.Rotation.ToString() switch
         {
-            var r when r.Contains("270") => (new Matrix3x2(0, -1, -1, 0, crop.Bottom, crop.Right), new SizeF(crop.Height, crop.Width), 270),
-            var r when r.Contains("180") => (new Matrix3x2(-1, 0, 0, 1, crop.Right, -crop.Y), crop.Size, 180),
-            var r when r.Contains("90") => (new Matrix3x2(0, 1, 1, 0, -crop.Y, -crop.X), new SizeF(crop.Height, crop.Width), 90),
-            _ => (new Matrix3x2(1, 0, 0, -1, -crop.X, crop.Bottom), crop.Size, 0)
+            var r when r.Contains("270") => (new Matrix3x2(0, -1, -1, 0, crop.Bottom, crop.Right), new SizeF(crop.Height, crop.Width)),
+            var r when r.Contains("180") => (new Matrix3x2(-1, 0, 0, 1, crop.Right, -crop.Y), crop.Size),
+            var r when r.Contains("90") => (new Matrix3x2(0, 1, 1, 0, -crop.Y, -crop.X), new SizeF(crop.Height, crop.Width)),
+            _ => (new Matrix3x2(1, 0, 0, -1, -crop.X, crop.Bottom), crop.Size)
         };
     }
 
     static PageContent ReadPage(Page page)
     {
-        var (toPage, size, angle) = Space(page);
+        var (toPage, size) = Space(page);
         var content = new PageContent { Size = size };
-        Read(page.Fragments, toPage, angle, content, depth: 0);
+        Read(page.Fragments, toPage, content, depth: 0);
         foreach (var annotation in page.Annotations)
-            if (!annotation.Hidden && !annotation.NoView) ReadAnnotation(annotation, toPage, angle, content);
+            if (!annotation.Hidden && !annotation.NoView) ReadAnnotation(annotation, toPage, content);
         return content;
     }
 
     /// <summary>Values of form fields, text boxes and stamps are not in the page itself but lie on top of it.</summary>
-    static void ReadAnnotation(BaseAnnotation annotation, Matrix3x2 toPage, int pageAngle, PageContent content)
+    static void ReadAnnotation(BaseAnnotation annotation, Matrix3x2 toPage, PageContent content)
     {
         switch (annotation)
         {
@@ -124,7 +140,7 @@ public static class PdfToDocumentConverter
             if (box.Width > 0 && box.Height > 0)
                 Read(form.Fragments, matrix * Matrix3x2.CreateTranslation(-box.X, -box.Y)
                     * Matrix3x2.CreateScale(annotation.Bounds.Width / box.Width, annotation.Bounds.Height / box.Height)
-                    * Matrix3x2.CreateTranslation(annotation.Bounds.X, annotation.Bounds.Y) * toPage, pageAngle, content, depth: 1);
+                    * Matrix3x2.CreateTranslation(annotation.Bounds.X, annotation.Bounds.Y) * toPage, content, depth: 1);
             content.Rules.RemoveRange(rules, content.Rules.Count - rules); // the border of a field is not a table
         }
         if (content.Characters > characters || content.Pictures.Count > pictures) return;
@@ -151,27 +167,27 @@ public static class PdfToDocumentConverter
         }
     }
 
-    static void Read(IEnumerable<PageFragment> fragments, Matrix3x2 toPage, int pageAngle, PageContent content, int depth)
+    static void Read(IEnumerable<PageFragment> fragments, Matrix3x2 toPage, PageContent content, int depth)
     {
         foreach (var fragment in fragments)
             switch (fragment)
             {
                 case MarkedContentGroup group:
-                    Read(group.Fragments, toPage, pageAngle, content, depth);
+                    Read(group.Fragments, toPage, content, depth);
                     break;
                 case FormFragment { FormTemplate: { } template } form when depth < 8:
                     var m = template.Matrix is { } dx ? ToMatrix(dx) : Matrix3x2.Identity;
-                    Read(template.Fragments, m * Placement(form) * toPage, pageAngle, content, depth + 1);
+                    Read(template.Fragments, m * FormPlacement(form) * toPage, content, depth + 1);
                     break;
                 case TextFragment text:
-                    ReadText(text, toPage, pageAngle, content);
+                    ReadText(text, toPage, content);
                     break;
                 case ImageFragment { Image: { } image } picture:
                     var box = Bounds(new RectangleF(0, 0, 1, 1), Placement(picture) * toPage);
                     if (box.Width <= 3 || box.Height <= 3) break;
                     var atom = new PictureAtom(box, image);
                     content.Pictures.Add(atom);
-                    if (Covers(atom, content)) content.HiddenCharacters = content.Characters; // it lies on top of the text so far
+                    if (Share(atom, content) > Full) content.HiddenCharacters = content.Characters; // it lies on top of the text so far
                     break;
                 case PathFragment path:
                     content.HasUnreadable = true;
@@ -180,7 +196,7 @@ public static class PdfToDocumentConverter
             }
     }
 
-    static void ReadText(TextFragment text, Matrix3x2 toPage, int pageAngle, PageContent content)
+    static void ReadText(TextFragment text, Matrix3x2 toPage, PageContent content)
     {
         // Some fonts do not say which letters their glyphs are: drawn text that cannot be read, so it needs recognition.
         if (PageContent.Count(text.Text ?? "") == 0 && (string.IsNullOrEmpty(text.Text) || !string.IsNullOrWhiteSpace(text.Text))) content.HasUnreadable = true;
@@ -189,7 +205,10 @@ public static class PdfToDocumentConverter
         var box = Bounds(metrics.BoundingBox, toPage);
         var baseline = Vector2.Transform(new Vector2(text.Location.X, text.Location.Y), toPage).Y;
         var scale = (float)Math.Abs(text.ScaleY == 0 ? 1 : text.ScaleY) * ScaleOf(toPage);
-        var angle = ((text.RotationAngle - pageAngle) % 360 + 360) % 360;
+        // As it ends up on the page: the page, and the forms the text is in, may be turned as well.
+        var (sin, cos) = Math.SinCos(text.RotationAngle * Math.PI / 180);
+        var direction = Vector2.TransformNormal(new((float)cos, (float)sin), toPage);
+        var angle = (Math.Atan2(-direction.Y, direction.X) * 180 / Math.PI + 360) % 360;
         // Watermarks and side notes: their bounding box is far taller than a line, so give them a line of their own.
         if (angle is > 5 and < 355)
         {
@@ -250,6 +269,19 @@ public static class PdfToDocumentConverter
         Matrix3x2.CreateScale((float)f.ScaleX, (float)f.ScaleY)
         * Matrix3x2.CreateRotation((float)(f.RotationAngle * Math.PI / 180))
         * Matrix3x2.CreateTranslation(f.Location.X, f.Location.Y);
+
+    /// <summary>
+    /// DevExpress 26.2.3 puts the corner of the form's own box in Location, where the place on the page should be. The
+    /// matrix it read is only in internal members. When a later version no longer has those, Location is used again.
+    /// </summary>
+    static Matrix3x2 FormPlacement(FormFragment form)
+    {
+        static object? Get(object? o, string name) => o?.GetType()
+            .GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(o);
+        var element = typeof(FormFragment).GetProperty("FormElement", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(form);
+        return Get(Get(element, "GraphicsState"), "Transform") is DevExpress.Pdf.PdfTransformationMatrix m
+            ? new Matrix3x2((float)m.A, (float)m.B, (float)m.C, (float)m.D, (float)m.E, (float)m.F) : Placement(form);
+    }
 
     static Matrix3x2 ToMatrix(DXMatrix m)
     {
@@ -316,7 +348,7 @@ public static class PdfToDocumentConverter
                     if (ScanPictures.IsBlank(render)) continue;
                     page.Pictures.Add(Cut(render, page, new RectangleF(PointF.Empty, page.Size)));
                 }
-                if (page.Characters == 0) kept.Add(index);
+                kept.Add(index);
             }
             return done;
         }
@@ -325,17 +357,17 @@ public static class PdfToDocumentConverter
 
     static List<TextAtom> ReadScan(OcrEngine engine, PdfDocument document, int index, PageContent page, CancellationToken cancellation)
     {
-        var (toPage, _, _) = Space(document.Pages[index]);
+        var (toPage, _) = Space(document.Pages[index]);
         var result = engine.RecognizePdfDocument(document, new PdfDocumentRecognitionOptions(), cancellation, [index]);
         var lines = result.PageResults.SelectMany(p => p.TextFragments).SelectMany(f => f.Lines)
-            .Select(l => (l.Text, Box: Bounds(l.Bounds, toPage)))
+            .Select(l => (l.Text, Box: Bounds(l.Bounds, toPage), Doubtful: l.Confidence < 0.3f))
             // Real text on top of the scan is read a second time.
             .Where(l => PageContent.Count(l.Text) > 0 && !page.Text.Any(t => PageContent.Count(t.Text) > 0 && Middle(l.Box, t.Box)))
-            .Select(l => (l.Text, l.Box, Size: SizeByWidth(l.Text, l.Box.Width))).ToList();
+            .Select(l => (l.Text, l.Box, l.Doubtful, Size: SizeByWidth(l.Text, l.Box.Width))).ToList();
         var usual = lines.Count == 0 ? 0 : lines.Select(l => l.Size).Order().ElementAt(lines.Count / 2);
         // Small differences are noise in the scan, not a different font size.
         return lines.Select(l => new TextAtom(l.Text, l.Box, l.Box.Bottom - l.Box.Height * 0.2f, OcrFont,
-            Math.Abs(l.Size - usual) < usual * 0.25f ? usual : l.Size, false, false, false, false, Color.Black)).ToList();
+            Math.Abs(l.Size - usual) < usual * 0.25f ? usual : l.Size, false, false, false, false, Color.Black) { Doubtful = l.Doubtful }).ToList();
 
         static bool Middle(RectangleF line, RectangleF text) =>
             text.Contains(line.X + line.Width / 2, line.Y + line.Height / 2) || line.Contains(text.X + text.Width / 2, text.Y + text.Height / 2);
@@ -348,7 +380,7 @@ public static class PdfToDocumentConverter
     static bool ReplaceScan(Bitmap render, PageContent page, List<TextAtom> found)
     {
         var text = page.Text.Union(found).ToList();
-        if (ScanPictures.Find(render, page.Size, text.Select(t => t.Box)) is not { } areas) return false;
+        if (ScanPictures.Find(render, page.Size, [.. text.Where(t => !t.Doubtful).Select(t => t.Box)]) is not { } areas) return false;
         bool Outside(TextAtom t) => !areas.Any(a => a.Contains(t.Box.X + t.Box.Width / 2, t.Box.Y + t.Box.Height / 2));
         if (!found.Any(t => PageContent.Count(t.Text) > 0 && Outside(t))) return false;
         page.Pictures.Clear();
@@ -373,10 +405,9 @@ public static class PdfToDocumentConverter
         var source = Rectangle.Intersect(new Rectangle(0, 0, render.Width, render.Height),
             Rectangle.FromLTRB((int)(area.X * x), (int)(area.Y * y), (int)MathF.Ceiling(area.Right * x), (int)MathF.Ceiling(area.Bottom * y)));
         using var part = render.Clone(source, render.PixelFormat);
-        var stream = new MemoryStream();
+        using var stream = new MemoryStream();
         part.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
-        stream.Position = 0;
-        return new PictureAtom(area, DXImage.FromStream(stream));
+        return new PictureAtom(area, stream.ToArray());
     }
 
     const string OcrFont = "Times New Roman";
@@ -418,7 +449,7 @@ public static class PdfToDocumentConverter
                     placed.Insert(0, Plain(new RectangleF(textArea.Location, SizeF.Empty)));
                 foreach (var block in placed.Except(floating))
                 {
-                    var start = document.Range.End.ToInt() - 1;
+                    var start = document.Range.End.ToInt() - (first ? 1 : 0); // of the paragraph this block is going to add
                     switch (block)
                     {
                         case ParagraphBlock p: WriteParagraph(document, p, breakBefore, ref first); break;
@@ -426,7 +457,7 @@ public static class PdfToDocumentConverter
                         case TableBlock t: WriteTable(document, t, breakBefore, ref first); break;
                     }
                     breakBefore = false;
-                    foreach (var picture in floating) WriteFloating(document, document.Paragraphs.Get(document.CreatePosition(Math.Max(start, 0) + (start > 0 ? 1 : 0))).Range.Start, picture);
+                    foreach (var picture in floating) WriteFloating(document, document.Paragraphs.Get(document.CreatePosition(start)).Range.Start, picture);
                     floating = [];
                 }
             }
@@ -578,6 +609,7 @@ public static class PdfToDocumentConverter
 
         static MemoryStream ToPng(PictureBlock block)
         {
+            if (block.Image is byte[] png) return new MemoryStream(png); // cut out of a scan
             var stream = new MemoryStream();
             ((DXImage)block.Image).Save(stream, DXImageFormat.Png);
             stream.Position = 0;

@@ -101,9 +101,24 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
         Change(document, () =>
         {
             foreach (var range in found.Reverse())
-                Replace(document, document.CreateRange(range.Start.ToInt() + front, range.Length - front - back), text[front..^back]);
+            {
+                var part = document.CreateRange(range.Start.ToInt() + front, range.Length - front - back);
+                var rest = text[front..^back];
+                if (old.Trim('\n').Length == 0) // paragraphs are joined or blank lines added: that is meant literally
+                {
+                    if (part.Length > 0) document.Delete(part);
+                    part = document.CreateRange(part.Start, 0);
+                    if (rest.Trim('\n').Length == 0)
+                    {
+                        document.InsertText(part.Start, rest.ReplaceLineEndings("\r\n"));
+                        continue;
+                    }
+                }
+                Replace(document, part, rest);
+            }
         });
-        return found.Length == 1 ? "Replaced." : $"Replaced {found.Length} times.";
+        var kept = old.Length > 1 && old.IndexOf('\n') == old.Length - 1 && !text.EndsWith('\n') ? " The end of the paragraph stayed; to join two paragraphs, find text of both." : "";
+        return (found.Length == 1 ? "Replaced." : $"Replaced {found.Length} times.") + kept;
     }
 
     string ReplaceSelection([Description("The new text, Markdown allowed")] string text)
@@ -171,28 +186,28 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
         // Leave the last paragraph mark alone, or the next paragraph would be glued on.
         var length = range.Length;
         if (length > 0 && document.Paragraphs.Get(document.CreatePosition(range.End.ToInt() - 1)).Range.End.ToInt() == range.End.ToInt()) length--;
-        var (first, start, end, size) = (range.Start, range.Start.ToInt(), range.End.ToInt(), document.Range.Length);
+        var (first, start) = (range.Start, range.Start.ToInt());
         if (text.Trim('\r', '\n').Length == 0)
         {
             document.Delete(range);
-            Break(document, start, start, text);
+            Break(document, first.ToInt(), first.ToInt(), text); // further to the front when the text was all of a link, because the link goes too
             return;
         }
         if (Markdown.HasBlocks(text))
         {
             if (length > 0) document.Delete(document.CreateRange(start, length));
-            start = first.ToInt(); // further to the front when the text was all of a link, because the link goes too
-            Markdown.Insert(document, document.CreatePosition(start), text, mergeFields());
-            Break(document, start, end + document.Range.Length - size, text);
+            start = first.ToInt();
+            var blocks = Markdown.Insert(document, document.CreatePosition(start), text, mergeFields());
+            Break(document, start, blocks.End.ToInt(), text);
             return;
         }
         // One character in from the start, so that the formatting is that of the old text and not of what comes before it.
         var before = document.Range.Length;
-        Markdown.Insert(document, document.CreatePosition(start + Math.Min(1, length)), text, mergeFields());
+        var added = Markdown.Insert(document, document.CreatePosition(start + Math.Min(1, length)), text, mergeFields());
         var inserted = document.Range.Length - before;
         if (length > 1) document.Delete(document.CreateRange(start + 1 + inserted, length - 1));
         if (length > 0) document.Delete(document.CreateRange(start, 1));
-        Break(document, start, end + document.Range.Length - size, text);
+        Break(document, start, added.End.ToInt(), text);
     }
 
     /// <summary>A line end at the edge of the new text starts a new paragraph there, unless one starts or ends there already.</summary>
@@ -220,6 +235,10 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
     sealed class OnUiThread(AIFunction inner, Control control) : DelegatingAIFunction(inner)
     {
         protected override async ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken) =>
-            await control.InvokeAsync(async _ => await base.InvokeCoreAsync(arguments, cancellationToken), cancellationToken);
+            await control.InvokeAsync(async _ =>
+            {
+                cancellationToken.ThrowIfCancellationRequested(); // Stop may have come while this call was waiting its turn
+                return await base.InvokeCoreAsync(arguments, cancellationToken);
+            }, cancellationToken);
     }
 }

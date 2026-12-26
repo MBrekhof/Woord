@@ -30,6 +30,7 @@ public sealed class AiSettingsForm : XtraForm
         Profiles = [.. profiles.Select(p => p.Copy())];
         Text = "AI models";
         AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96, 96);
         ClientSize = new Size(720, 340);
         MinimumSize = new Size(600, 340);
         StartPosition = FormStartPosition.CenterParent;
