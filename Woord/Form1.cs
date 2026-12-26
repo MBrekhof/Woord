@@ -13,13 +13,15 @@ namespace Woord
         const string OpenFilter = "All documents|*.docx;*.doc;*.docm;*.dotx;*.dotm;*.dot;*.rtf;*.odt;*.txt;*.htm;*.html;*.mht;*.epub;*.xml;*.pdf"
             + "|Word documents|*.docx;*.doc;*.docm;*.dotx;*.dotm;*.dot|PDF, converted to an editable document|*.pdf|All files|*.*";
 
-        CancellationTokenSource? conversion;
+        AppSettings settings = AppSettings.Load();
+        CancellationTokenSource? busy;
         string? title;
 
         public Form1()
         {
             InitializeComponent();
             InitializeRibbon();
+            InitializeMailMerge();
             InitializeRichEditControl();
             ribbonControl.SelectedPage = homeRibbonPage1;
         }
@@ -37,7 +39,7 @@ namespace Woord
 
             siStatus.Caption = "";
             siInfo.Visibility = BarItemVisibility.Never;
-            cancelItem.ItemClick += (_, _) => conversion?.Cancel();
+            cancelItem.ItemClick += (_, _) => busy?.Cancel();
             ribbonStatusBar.ItemLinks.Add(cancelItem);
         }
 
@@ -49,7 +51,7 @@ namespace Woord
             richEditControl.ReplaceService<IRichEditCommandFactoryService>(
                 new CommandFactory(richEditControl, richEditControl.GetService<IRichEditCommandFactoryService>()!, ShowOpenDialog));
             richEditControl.DocumentClosing += (_, e) => e.Cancel = !ConfirmClose();
-            richEditControl.DocumentLoaded += (_, _) => ShowTitle(title);
+            richEditControl.DocumentLoaded += (_, _) => { RefreshRecord(); ShowTitle(title); };
             richEditControl.EmptyDocumentCreated += (_, _) => { siStatus.Caption = ""; ShowTitle(null); };
             richEditControl.ModifiedChanged += (_, _) => ShowTitle(title);
             ShowTitle(null);
@@ -76,7 +78,7 @@ namespace Woord
 
         async void OpenFile(string path)
         {
-            if (conversion != null) return; // one at a time
+            if (busy != null) return; // one at a time
             try
             {
                 if (PdfToDocumentConverter.IsPdf(path)) await OpenPdf(path);
@@ -97,25 +99,22 @@ namespace Woord
 
         async Task OpenPdf(string path)
         {
-            using var cancel = conversion = new CancellationTokenSource();
-            var progress = new Progress<string>(text => { if (conversion != null) siStatus.Caption = $"{Path.GetFileName(path)}: {text}"; });
-            ribbonControl.Enabled = richEditControl.Enabled = false;
-            cancelItem.Visibility = BarItemVisibility.Always;
-            try
+            var progress = new Progress<string>(text => { if (busy != null) siStatus.Caption = $"{Path.GetFileName(path)}: {text}"; });
+            PdfConversion? result = null;
+            await RunBusy(async cancellation =>
             {
-                var bytes = await File.ReadAllBytesAsync(path, cancel.Token);
-                PdfConversion? result = null;
+                var bytes = await File.ReadAllBytesAsync(path, cancellation);
                 for (string? password = null; result == null;)
                     try
                     {
                         var current = password;
-                        result = await Task.Run(() => PdfToDocumentConverter.Convert(new MemoryStream(bytes), current, progress, cancel.Token));
+                        result = await Task.Run(() => PdfToDocumentConverter.Convert(new MemoryStream(bytes), current, progress, cancellation), cancellation);
                     }
                     catch (DevExpress.Pdf.PdfIncorrectPasswordException)
                     {
                         password = AskPassword(path, retry: password != null) ?? throw new OperationCanceledException();
                     }
-                cancel.Token.ThrowIfCancellationRequested();
+                cancellation.ThrowIfCancellationRequested();
 
                 richEditControl.LoadDocument(result.Docx, DocumentFormat.OpenXml);
                 // No current file name, so Save asks for one instead of writing over the PDF.
@@ -124,20 +123,40 @@ namespace Woord
                 options.DefaultFileName = Path.GetFileNameWithoutExtension(path) + ".docx";
                 richEditControl.Modified = true;
                 ShowTitle(Path.GetFileNameWithoutExtension(path) + " (converted)"); // also the name for Export, so not that of the source
-                conversion = null; // late progress reports must not overwrite the result
-                siStatus.Caption = string.Join("  ", [
-                    $"Converted {result.Pages} page{(result.Pages == 1 ? "" : "s")}{(result.RecognizedPages > 0 ? $", {result.RecognizedPages} read from scans" : "")}.",
-                    .. result.Notes]);
-            }
+            });
+            siStatus.Caption = string.Join("  ", [
+                $"Converted {result!.Pages} page{(result.Pages == 1 ? "" : "s")}{(result.RecognizedPages > 0 ? $", {result.RecognizedPages} read from scans" : "")}.",
+                .. result.Notes]);
+        }
+
+        /// <summary>Runs a long action with the window locked and a Cancel button in the status bar.</summary>
+        async Task RunBusy(Func<CancellationToken, Task> action)
+        {
+            using var cancel = busy = new CancellationTokenSource();
+            ribbonControl.Enabled = richEditControl.Enabled = false;
+            cancelItem.Visibility = BarItemVisibility.Always;
+            try { await action(cancel.Token); }
             finally
             {
-                conversion = null;
+                busy = null; // from here on, late progress reports are ignored
                 if (!IsDisposed)
                 {
                     ribbonControl.Enabled = richEditControl.Enabled = true;
                     cancelItem.Visibility = BarItemVisibility.Never;
                     richEditControl.Focus();
                 }
+            }
+        }
+
+        /// <summary>Changes the settings as they are on disk now: another Woord window may have saved some too.</summary>
+        void SaveSettings(Action<AppSettings> change)
+        {
+            settings = AppSettings.Load();
+            change(settings);
+            try { settings.Save(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                XtraMessageBox.Show(this, $"The settings could not be saved.\n\n{e.Message}", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -191,7 +210,7 @@ namespace Woord
             base.OnFormClosing(e);
             if (e.Cancel) return;
             e.Cancel = !ConfirmClose();
-            if (!e.Cancel) conversion?.Cancel();
+            if (!e.Cancel) busy?.Cancel();
         }
 
         sealed class CommandFactory(IRichEditControl control, IRichEditCommandFactoryService inner, Action open) : IRichEditCommandFactoryService

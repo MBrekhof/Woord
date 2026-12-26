@@ -4,3 +4,4 @@
 |---|---|---|---|---|---|---|
 | Design (2026-12-26) | 1 plan | 5/6/1 | 12 / 0 | not recorded | no | Text in form XObjects would have been skipped, so whole parts of a PDF would vanish |
 | PDF-001 | 1 diff | 11, not graded | 11 / 0 | 806 s, 235,385 tokens | no | Two tables in a row crash the conversion or end up in each other |
+| MAIL-001 | 1 diff | 2/6/5 (high/medium/low) | 13 / 0, parts of 3 carded | 616 s, 202,008 tokens | no | A merge to one file printed the first record's header and footer on every letter |

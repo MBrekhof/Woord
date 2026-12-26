@@ -1,0 +1,42 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Woord.MailMerge;
+
+namespace Woord;
+
+/// <summary>
+/// Everything Woord remembers, as readable JSON in %APPDATA%\Woord\settings.json. Connection strings and API keys are
+/// stored as typed: the file belongs to the Windows user.
+/// </summary>
+public sealed class AppSettings
+{
+    public MergeSource MergeSource { get; set; } = new();
+    public string MergeFilePattern { get; set; } = "";
+
+    static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+
+    public static string DefaultPath { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Woord", "settings.json");
+
+    public static AppSettings Load(string? path = null)
+    {
+        path ??= DefaultPath;
+        if (!File.Exists(path)) return new();
+        try { return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Json) ?? new(); }
+        catch (JsonException)
+        {
+            // Keep what the user had: the next Save would overwrite it.
+            File.Copy(path, path + ".damaged", overwrite: true);
+            return new();
+        }
+    }
+
+    public void Save(string? path = null)
+    {
+        path ??= DefaultPath;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        // Write beside it and swap, so that a crash halfway never leaves half a file.
+        File.WriteAllText(path + ".new", JsonSerializer.Serialize(this, Json));
+        File.Move(path + ".new", path, overwrite: true);
+    }
+}

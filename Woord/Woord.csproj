@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <Using Include="System.IO" />
+    <InternalsVisibleTo Include="Woord.Tests" />
   </ItemGroup>
 
   <ItemGroup>
@@ -21,6 +22,9 @@
     <PackageReference Include="DevExpress.Docs.Ocr" Version="26.2.3" />
     <!-- Docs.Ocr only brings the managed half; without this Windows loads its own old onnxruntime.dll. Keep in step. -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.31.0" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.2" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+    <PackageReference Include="Npgsql" Version="10.0.4" />
   </ItemGroup>
 
 </Project>
