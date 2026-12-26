@@ -82,14 +82,14 @@ container. Ribbon additions go in `Form1` partial files, not in the 4000-line de
 do everything the user can, there is no sandbox. It sees `Document`, `Editor`, `Records` (the mail merge data, or null)
 and `Print(...)`. DevExpress can only read and remove VBA macros, not run them.
 
-- *Running.* On the UI thread, one at a time, never while a merge or a conversion is going. Woord swallows keys and the mouse
-  for its own windows and refuses to close until the macro is done. The browser of the code window is another process and
-  escapes that, so its keys carry the time they were pressed: from before the end of a run they do not count. It does not disable the editor, as other long actions do:
-  the commands of a disabled editor do nothing, without an error. The run is wrapped in `Document.BeginUpdate`, which makes it one undo
-  step. A macro that stops between a Begin and its End (an exception after `BeginUpdateCharacters` is enough) leaves the
-  editor without undo and later crashing. So `EditorLocks` notes the three counters involved (control, document model, undo
-  history) before the run and puts them back after it. The model is an internal member; the tests fail when an upgrade
-  changes it.
+- *Running.* On the UI thread, one at a time, never while a merge or a conversion is going. Woord swallows keys and the
+  mouse for its own windows and refuses to close until the macro is done. The browser of the code window is another
+  process and escapes that, so after a run the page gets a mark that it sends back, and the keys that arrive before the
+  mark do not count. It does not disable the editor, as other long actions do: the commands of a disabled editor do
+  nothing, without an error. The run is wrapped in `Document.BeginUpdate`, which makes it one undo step. A macro that
+  stops between a Begin and its End (an exception after `BeginUpdateCharacters` is enough) leaves the editor without undo
+  and later crashing. So `EditorLocks` notes the three counters involved (control, document model, undo history) before
+  the run and puts them back after it. The model is an internal member; the tests fail when an upgrade changes it.
 - *Replacing everything.* `Document.Text = ...`, loading a file and New throw the undo history away, and the document then counts
   as saved. Woord notices that the history is another object, marks the document as changed, and asks whether to keep the new
   text or go back.

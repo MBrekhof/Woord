@@ -39,7 +39,7 @@ public sealed class RecoveryCopy : IDisposable
         }
         catch
         {
-            part.Dispose();
+            new RecoveryCopy(part, path + Unfinished).Delete();
             throw;
         }
     }

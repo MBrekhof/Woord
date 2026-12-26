@@ -17,8 +17,8 @@ public sealed class CodeEditor : XtraUserControl
     readonly WebView2 browser = new() { Dock = DockStyle.Fill };
     string code = "";
     MacroProblem[] problems = [];
-    bool ready;
-    long ignoreUntil;
+    bool loaded, ready; // the page can take messages; it shows the code
+    int marks;
 
     public event Action? CodeChanged, RunPressed, SavePressed, ReadyChanged;
 
@@ -45,8 +45,16 @@ public sealed class CodeEditor : XtraUserControl
     public void PressRun() => Send(new { press = "run" });
     public void PressSave() => Send(new { press = "save" });
 
-    /// <summary>Keys pressed before now do not count, also when they arrive later: the browser went on while Woord was frozen.</summary>
-    public void IgnoreEarlierKeys() => ignoreUntil = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    /// <summary>
+    /// Keys pressed before now do not count, also when they arrive later: the browser went on while Woord was frozen. Messages
+    /// keep their order, so what comes in before the page has sent the mark back is from before now.
+    /// </summary>
+    public void IgnoreEarlierKeys()
+    {
+        if (!loaded) return;
+        marks++;
+        Send(new { mark = true });
+    }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Code
@@ -91,7 +99,7 @@ public sealed class CodeEditor : XtraUserControl
     /// <summary>In the place of the code.</summary>
     void Tell(string text)
     {
-        Ready = browser.Visible = false;
+        Ready = loaded = browser.Visible = false;
         Controls.Add(new LabelControl
         {
             Dock = DockStyle.Fill, AutoSizeMode = LabelAutoSizeMode.None, Padding = new Padding(12), Text = text,
@@ -108,7 +116,7 @@ public sealed class CodeEditor : XtraUserControl
         core.NavigationStarting += (_, e) =>
         {
             e.Cancel = !e.Uri.StartsWith(Home, StringComparison.OrdinalIgnoreCase);
-            if (!e.Cancel) Ready = false;
+            if (!e.Cancel) Ready = loaded = false;
         };
         core.NewWindowRequested += (_, e) => e.Handled = true;
         core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
@@ -120,7 +128,7 @@ public sealed class CodeEditor : XtraUserControl
                 Tell("The code window has stopped working. Close it and open the macro again; Woord asks whether to save what you changed.");
             else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited)
             {
-                Ready = false;
+                Ready = loaded = false;
                 core.Reload(); // the code is still here, and goes back when the page is ready
             }
         };
@@ -129,12 +137,14 @@ public sealed class CodeEditor : XtraUserControl
 
     void Receive(JsonElement message)
     {
-        if (IsDisposed) return;
-        if (message.TryGetProperty("ready", out _))
+        if (IsDisposed || Disposing || !IsHandleCreated) return;
+        if (message.TryGetProperty("loaded", out _))
         {
-            Ready = true;
-            Send(new { dark = Dark, code, problems });
+            (loaded, marks) = (true, 0);
+            Send(new { dark = Dark, code, problems, start = true });
         }
+        else if (message.TryGetProperty("ready", out _)) Ready = true;
+        else if (message.TryGetProperty("mark", out _)) marks--;
         else if (message.TryGetProperty("code", out var text))
         {
             if (code != text.GetString()) (code, problems) = (text.GetString()!, []);
@@ -143,14 +153,15 @@ public sealed class CodeEditor : XtraUserControl
         else if (message.TryGetProperty("key", out var key))
         {
             // Not from inside the event: the browser stands still until it returns, and this may ask the user something.
-            var (pressed, at) = (key.GetString() == "run" ? RunPressed : SavePressed, message.GetProperty("at").GetInt64());
-            BeginInvoke(() => { if (!IsDisposed && at > ignoreUntil) pressed?.Invoke(); });
+            if (!ready || marks > 0) return;
+            var pressed = key.GetString() == "run" ? RunPressed : SavePressed;
+            BeginInvoke(() => { if (!IsDisposed) pressed?.Invoke(); });
         }
     }
 
     /// <summary>Before the page is ready there is nothing to send to; it gets the code and the colours when it is.</summary>
     void Send(object message)
     {
-        if (ready && !IsDisposed) browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message, Json));
+        if (loaded && !IsDisposed) browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message, Json));
     }
 }

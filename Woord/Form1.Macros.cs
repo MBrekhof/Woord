@@ -80,6 +80,7 @@ namespace Woord
         async Task RunMacro(string name, string code)
         {
             if (macroRunning) return;
+            if (richEditControl.IsDisposed) { TellAboutMacro("An earlier macro closed the document. Close this window and start Woord again."); return; }
             if (busy != null) { TellAboutMacro($"{name} cannot run now: Woord is still busy with this document."); return; }
             using var running = busy = new CancellationTokenSource(); // before the first await, so that a second Run stops above
             macroRunning = true;

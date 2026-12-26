@@ -1,0 +1,505 @@
+--- a/Woord/Macros/CodeEditor.cs
++++ b/Woord/Macros/CodeEditor.cs
+@@ -17,16 +17,37 @@
+     readonly WebView2 browser = new() { Dock = DockStyle.Fill };
+     string code = "";
+     MacroProblem[] problems = [];
+     bool ready;
++    long ignoreUntil;
+ 
+-    public event Action? CodeChanged, RunPressed, SavePressed;
++    public event Action? CodeChanged, RunPressed, SavePressed, ReadyChanged;
+ 
+     public CodeEditor()
+     {
+         Controls.Add(browser);
+         LookAndFeel.StyleChanged += (_, _) => Send(new { dark = Dark });
+     }
++
++    /// <summary>False while the code is not on the screen: before the page is there, and after the browser is gone.</summary>
++    [Browsable(false)]
++    public bool Ready
++    {
++        get => ready;
++        private set
++        {
++            if (ready == value) return;
++            ready = value;
++            ReadyChanged?.Invoke();
++        }
++    }
++
++    /// <summary>The same as the key in the editor: RunPressed or SavePressed follows once all that was typed is in Code.</summary>
++    public void PressRun() => Send(new { press = "run" });
++    public void PressSave() => Send(new { press = "save" });
++
++    /// <summary>Keys pressed before now do not count, also when they arrive later: the browser went on while Woord was frozen.</summary>
++    public void IgnoreEarlierKeys() => ignoreUntil = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+ 
+     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+     public string Code
+     {
+@@ -60,44 +81,59 @@
+         }
+         catch (Exception problem)
+         {
+             if (IsDisposed) return;
+-            browser.Visible = false;
+-            Controls.Add(new LabelControl
+-            {
+-                Dock = DockStyle.Fill, AutoSizeMode = LabelAutoSizeMode.None, Padding = new Padding(12),
+-                Appearance = { TextOptions = { WordWrap = DevExpress.Utils.WordWrap.Wrap, VAlignment = DevExpress.Utils.VertAlignment.Top }, Options = { UseTextOptions = true } },
+-                Text = problem is WebView2RuntimeNotFoundException
+-                    ? $"The code window needs the WebView2 Runtime of Microsoft Edge, and that is not on this computer. Macros can still be run, and changed in another editor: they are in {MacroFiles.Folder}"
+-                    : $"The code window could not be opened. {problem.Message}"
+-            });
++            Tell(problem is WebView2RuntimeNotFoundException
++                ? $"The code window needs the WebView2 Runtime of Microsoft Edge, and that is not on this computer. Macros can still be run from the ribbon, and changed in another editor: they are in {MacroFiles.Folder}"
++                : $"The code window could not be opened. {problem.Message}");
+         }
++    }
++
++    /// <summary>In the place of the code.</summary>
++    void Tell(string text)
++    {
++        Ready = browser.Visible = false;
++        Controls.Add(new LabelControl
++        {
++            Dock = DockStyle.Fill, AutoSizeMode = LabelAutoSizeMode.None, Padding = new Padding(12), Text = text,
++            Appearance = { TextOptions = { WordWrap = DevExpress.Utils.WordWrap.Wrap, VAlignment = DevExpress.Utils.VertAlignment.Top }, Options = { UseTextOptions = true } }
++        });
+     }
+ 
+     void Open(CoreWebView2 core)
+     {
+         var settings = core.Settings;
+         settings.AreBrowserAcceleratorKeysEnabled = settings.AreDevToolsEnabled = settings.AreDefaultContextMenusEnabled = false; // F5 would load the page again
+         settings.IsStatusBarEnabled = settings.IsZoomControlEnabled = false;
+         core.SetVirtualHostNameToFolderMapping(new Uri(Home).Host, Path.Combine(AppContext.BaseDirectory, "Macros", "Monaco"), CoreWebView2HostResourceAccessKind.Deny);
+-        core.NavigationStarting += (_, e) => e.Cancel = !e.Uri.StartsWith(Home, StringComparison.OrdinalIgnoreCase);
++        core.NavigationStarting += (_, e) =>
++        {
++            e.Cancel = !e.Uri.StartsWith(Home, StringComparison.OrdinalIgnoreCase);
++            if (!e.Cancel) Ready = false;
++        };
+         core.NewWindowRequested += (_, e) => e.Handled = true;
+         core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+         core.WebMessageReceived += (_, e) => Receive(JsonDocument.Parse(e.WebMessageAsJson).RootElement);
+         core.ProcessFailed += (_, e) =>
+         {
+-            if (e.ProcessFailedKind != CoreWebView2ProcessFailedKind.RenderProcessExited) return;
+-            ready = false;
+-            core.Reload(); // the code is still here, and goes back when the page is ready
++            if (IsDisposed) return;
++            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
++                Tell("The code window has stopped working. Close it and open the macro again; Woord asks whether to save what you changed.");
++            else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited)
++            {
++                Ready = false;
++                core.Reload(); // the code is still here, and goes back when the page is ready
++            }
+         };
+         core.Navigate(Home + "index.html");
+     }
+ 
+     void Receive(JsonElement message)
+     {
++        if (IsDisposed) return;
+         if (message.TryGetProperty("ready", out _))
+         {
+-            ready = true;
++            Ready = true;
+             Send(new { dark = Dark, code, problems });
+         }
+         else if (message.TryGetProperty("code", out var text))
+         {
+@@ -106,10 +142,10 @@
+         }
+         else if (message.TryGetProperty("key", out var key))
+         {
+             // Not from inside the event: the browser stands still until it returns, and this may ask the user something.
+-            var pressed = key.GetString() == "run" ? RunPressed : SavePressed;
+-            BeginInvoke(() => pressed?.Invoke());
++            var (pressed, at) = (key.GetString() == "run" ? RunPressed : SavePressed, message.GetProperty("at").GetInt64());
++            BeginInvoke(() => { if (!IsDisposed && at > ignoreUntil) pressed?.Invoke(); });
+         }
+     }
+ 
+     /// <summary>Before the page is ready there is nothing to send to; it gets the code and the colours when it is.</summary>
+--- a/Woord/Macros/Macro.cs
++++ b/Woord/Macros/Macro.cs
+@@ -101,9 +101,9 @@
+         editor.Document.BeginUpdate();
+         var locks = EditorLocks.Of(editor);
+         try { await macro(context); }
+         catch (Exception e) { problem = new(LineOf(e, path), e.Message); }
+-        if (editor.IsDisposed) return new(context.Output, problem ?? new(0, "The macro closed the window of the document."), false, false);
++        if (editor.IsDisposed) return new(context.Output, problem ?? new(0, "The macro closed the document."), false, Broken: true);
+         try
+         {
+             locks.Restore();
+             editor.Document.EndUpdate();
+--- a/Woord/Macros/MacroForm.cs
++++ b/Woord/Macros/MacroForm.cs
+@@ -1,5 +1,5 @@
+-using DevExpress.LookAndFeel;
++using System.ComponentModel;
+ using DevExpress.XtraEditors;
+ 
+ namespace Woord.Macros;
+ 
+@@ -18,8 +18,9 @@
+ 
+     string saved = ""; // the code as it was opened or saved
+     (string Name, string Code)? onDisk; // what this window knows to be in the file
+     (string Name, string Code)? proposal; // of the chat, not shown yet
++    bool running;
+ 
+     /// <summary>With the name of the macro.</summary>
+     public event Action<string>? Saved;
+ 
+@@ -57,15 +58,29 @@
+         // Only now: this scales what is on the form at this moment.
+         AutoScaleMode = AutoScaleMode.Dpi;
+         AutoScaleDimensions = new SizeF(96, 96);
+ 
+-        run.Click += (_, _) => Run();
+-        save.Click += (_, _) => Save();
++        run.Click += (_, _) => editor.PressRun();
++        save.Click += (_, _) => editor.PressSave();
++        run.Enabled = save.Enabled = false;
++        editor.ReadyChanged += () => run.Enabled = save.Enabled = editor.Ready; // nobody runs what is not on the screen
+         show.Click += (_, _) => { if (proposal is { } wanted && LeaveCode()) ShowProposal(wanted.Name, wanted.Code); };
+         editor.RunPressed += Run;
+-        editor.SavePressed += () => Save();
++        editor.SavePressed += () => { if (!running) Save(); };
+         editor.CodeChanged += ShowTitle;
+         name.EditValueChanged += (_, _) => ShowTitle();
++    }
++
++    /// <summary>Set while any macro of the document window runs. Then this one does nothing and stays open.</summary>
++    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
++    public bool Running
++    {
++        get => running;
++        set
++        {
++            running = value;
++            if (!value) editor.IgnoreEarlierKeys();
++        }
+     }
+ 
+     string MacroName => name.Text.Trim();
+     bool Changed => !Same(editor.Code, saved);
+@@ -140,9 +155,9 @@
+     }
+ 
+     async void Run()
+     {
+-        if (!Save()) return; // a macro that never ends takes the window with it, but not the code
++        if (running || !Save()) return; // a macro that never ends takes the window with it, but not the code
+         if (proposal == null) bar.Visible = false;
+         output.Text = "";
+         await runMacro(MacroName, editor.Code);
+     }
+@@ -188,15 +203,15 @@
+     /// <summary>Also asked when the document window closes, before the question about the document. Cancel stops both.</summary>
+     protected override void OnFormClosing(FormClosingEventArgs e)
+     {
+         base.OnFormClosing(e);
+-        if (!e.Cancel) e.Cancel = !LeaveCode();
++        if (!e.Cancel) e.Cancel = running || !LeaveCode();
+     }
+ 
+     protected override bool ProcessCmdKey(ref Message m, Keys keys)
+     {
+-        if (keys == Keys.F5) Run();
+-        else if (keys == (Keys.Control | Keys.S)) Save();
++        if (keys == Keys.F5) editor.PressRun();
++        else if (keys == (Keys.Control | Keys.S)) editor.PressSave();
+         else return base.ProcessCmdKey(ref m, keys);
+         return true;
+     }
+ 
+--- a/Woord/Macros/RecoveryCopy.cs
++++ b/Woord/Macros/RecoveryCopy.cs
+@@ -9,30 +9,40 @@
+     const string Extension = ".docx", Unfinished = ".part";
+ 
+     readonly FileStream file;
+ 
+-    RecoveryCopy(FileStream file) => this.file = file;
++    RecoveryCopy(FileStream file, string path) => (this.file, FileName) = (file, path);
++
++    /// <summary>The stream has a name too, but that stays the same when the file is renamed.</summary>
++    public string FileName { get; }
+ 
+     public static string Folder => Path.Combine(Path.GetDirectoryName(AppSettings.DefaultPath)!, "Recovery");
+ 
+     /// <summary>The name of the document, without the unique part that is added to the file.</summary>
+-    public string Title => Path.GetFileNameWithoutExtension(file.Name) is var name && name.LastIndexOf('~') is > 0 and var at ? name[..at] : name;
+-    public DateTime Time => File.GetLastWriteTime(file.Name);
++    public string Title => Path.GetFileNameWithoutExtension(FileName) is var name && name.LastIndexOf('~') is > 0 and var at ? name[..at] : name;
++    public DateTime Time => File.GetLastWriteTime(FileName);
+ 
+     public static RecoveryCopy Create(byte[] docx, string title)
+     {
+         Directory.CreateDirectory(Folder);
+         title = new string([.. title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)]);
+         if (title.Length > 80) title = title[..80];
+         var path = Path.Combine(Folder, $"{title}~{Guid.NewGuid():n}");
+-        // Under another name until it is whole and on the disk: a kill halfway must not leave half a document to open.
+-        using (var part = new FileStream(path + Unfinished, FileMode.CreateNew, FileAccess.Write, FileShare.None))
++        // Under another name until it is whole and on the disk: a kill halfway must not leave half a document to open. It stays
++        // open while it is renamed, so there is no moment in which another window could take it for an abandoned one.
++        var part = new FileStream(path + Unfinished, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Delete);
++        try
+         {
+             part.Write(docx);
+             part.Flush(flushToDisk: true);
++            File.Move(path + Unfinished, path + Extension);
++            return new(part, path + Extension);
+         }
+-        File.Move(path + Unfinished, path + Extension);
+-        return Claim(path + Extension) ?? throw new IOException("The recovery copy is in use.");
++        catch
++        {
++            part.Dispose();
++            throw;
++        }
+     }
+ 
+     /// <summary>The copies that a window left behind when it was killed, the newest first.</summary>
+     public static string[] Abandoned()
+@@ -51,9 +61,9 @@
+ 
+     /// <summary>Null when the copy is gone, or belongs to another window.</summary>
+     public static RecoveryCopy? Claim(string path)
+     {
+-        try { return new(new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Delete)); }
++        try { return new(new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Delete), path); }
+         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+     }
+ 
+     public byte[] Read()
+@@ -69,9 +79,9 @@
+     {
+         try
+         {
+             file.SetLength(0);
+-            File.Delete(file.Name);
++            File.Delete(FileName);
+         }
+         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+         file.Dispose();
+     }
+--- a/Woord/Form1.Macros.cs
++++ b/Woord/Form1.Macros.cs
+@@ -82,12 +82,16 @@
+             if (macroRunning) return;
+             if (busy != null) { TellAboutMacro($"{name} cannot run now: Woord is still busy with this document."); return; }
+             using var running = busy = new CancellationTokenSource(); // before the first await, so that a second Run stops above
+             macroRunning = true;
++            if (macroWindow != null) macroWindow.Running = true;
+             chat?.Stop();
+             // Not Enabled = false, as RunBusy does: the commands of a disabled editor do nothing, and a macro may use them.
+             var block = new InputBlock(this, macroWindow);
+             Application.AddMessageFilter(block);
++            var behavior = richEditControl.Options.Behavior;
++            var drop = behavior.Drop;
++            behavior.Drop = DocumentCapability.Disabled; // that comes past the filter
+ 
+             var options = richEditControl.Options.DocumentSaveOptions;
+             var (file, format, newName, modified, unsavedTitle) = (options.CurrentFileName, options.CurrentFormat, options.DefaultFileName, richEditControl.Modified, title);
+             var path = MacroFiles.PathOf(name);
+@@ -113,12 +117,17 @@
+             finally
+             {
+                 // What the user typed and clicked while the window was frozen is still waiting: let the filter have it, not the
+                 // document, and let a second F5 find that the macro is still running.
+-                if (!IsDisposed) Application.DoEvents();
+-                Application.RemoveMessageFilter(block);
+-                macroRunning = false;
+-                busy = null;
++                try { if (!IsDisposed && result?.Broken != true) Application.DoEvents(); }
++                finally
++                {
++                    Application.RemoveMessageFilter(block);
++                    if (!richEditControl.IsDisposed) behavior.Drop = drop;
++                    macroRunning = false;
++                    if (macroWindow != null) macroWindow.Running = false;
++                    busy = null;
++                }
+             }
+             if (IsDisposed) { copy?.Dispose(); return; }
+             siStatus.Caption = "";
+ 
+@@ -148,9 +157,9 @@
+             copy?.Delete();
+             if (failure != null) return;
+             if (problems.Count == 0 && string.IsNullOrWhiteSpace(result?.Output) && macroWindow is not { IsDisposed: false, Visible: true })
+             {
+-                siStatus.Caption = $"{name} is done. Undo takes it back.";
++                siStatus.Caption = $"{name} is done.{(result?.Replaced == true ? "" : " Undo takes it back.")}";
+                 return;
+             }
+             OpenMacroWindow(window => { if (!window.Visible) window.Open(name); }).Report(name, code, result?.Output ?? "", problems);
+         }
+@@ -168,27 +177,26 @@
+         {
+             string[] left;
+             try { left = RecoveryCopy.Abandoned(); }
+             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
+-            if (left.Length == 0) return;
+-            string document;
+-            using (var copy = RecoveryCopy.Claim(left[0]))
+-            {
+-                if (copy == null) return;
+-                document = $"{copy.Title}, {copy.Time:g}";
+-            }
+-            switch (XtraMessageBox.Show(this, $"Woord was stopped while a macro was running. There is a copy of the document from just before it:\n\n{document}\n\nOpen it? No throws the copy away.",
++            // Held during the question, so that another window that starts now does not ask the same.
++            if (left.Select(RecoveryCopy.Claim).FirstOrDefault(c => c != null) is not { } copy) return;
++            switch (XtraMessageBox.Show(this, $"Woord was stopped while a macro was running. There is a copy of the document from just before it:\n\n{copy.Title}, {copy.Time:g}\n\nOpen it? No throws the copy away.",
+                 "Woord", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question))
+             {
+-                case DialogResult.Yes when here: OpenRecovered(left[0]); break;
+-                case DialogResult.Yes: Program.OpenWindow(Program.Recover, left[0]); break;
+-                case DialogResult.No: RecoveryCopy.Claim(left[0])?.Delete(); break;
+-            }
+-        }
+-
+-        void OpenRecovered(string path)
+-        {
+-            if (RecoveryCopy.Claim(path) is not { } copy)
++                case DialogResult.Yes when here: OpenRecovered(copy); break;
++                case DialogResult.Yes:
++                    copy.Dispose();
++                    Program.OpenWindow(Program.Recover, copy.FileName);
++                    break;
++                case DialogResult.No: copy.Delete(); break;
++                default: copy.Dispose(); break; // asked again at the next start
++            }
++        }
++
++        void OpenRecovered(RecoveryCopy? copy)
++        {
++            if (copy == null)
+             {
+                 TellAboutMacro("That copy is already open in another window, or it is gone.");
+                 return;
+             }
+--- a/Woord/Macros/Monaco/editor.js
++++ b/Woord/Macros/Monaco/editor.js
+@@ -1,5 +1,5 @@
+-// The page side of CodeEditor.cs. Messages in: code, problems, dark. Messages out: ready, code, key.
++// The page side of CodeEditor.cs. Messages in: code, problems, dark, press. Messages out: ready, code, key with the time.
+ const host = window.chrome.webview;
+ 
+ require.config({ paths: { vs: 'vs' } });
+ require(['vs/editor/editor.main'], () => {
+@@ -19,12 +19,14 @@
+         const key = e.keyCode === monaco.KeyCode.F5 ? 'run' : e.keyCode === monaco.KeyCode.KeyS && e.ctrlKey ? 'save' : null;
+         if (!key) return;
+         e.preventDefault();
+         e.stopPropagation();
+-        if (!e.browserEvent.repeat) host.postMessage({ key });
++        if (!e.browserEvent.repeat) host.postMessage({ key, at: Date.now() });
+     });
+ 
+     host.addEventListener('message', ({ data }) => {
++        // A button of the window goes past here too, so that what was typed just before it arrives first.
++        if (data.press) host.postMessage({ key: data.press, at: Date.now() });
+         if (data.dark !== undefined) monaco.editor.setTheme(data.dark ? 'vs-dark' : 'vs');
+         if (data.code !== undefined) {
+             model.setValue(data.code);
+             editor.focus();
+--- a/Woord.Tests/MacroTests.cs
++++ b/Woord.Tests/MacroTests.cs
+@@ -272,8 +272,63 @@
+         Assert.Empty(Directory.GetFiles(RecoveryCopy.Folder));
+         Assert.Null(RecoveryCopy.Claim(path));
+     }
+ 
++    /// <summary>Other windows look for abandoned copies whenever they start.</summary>
++    [Fact]
++    public async Task A_copy_in_the_making_is_never_taken_for_an_abandoned_one()
++    {
++        Directory.CreateDirectory(RecoveryCopy.Folder);
++        using var stop = new CancellationTokenSource();
++        var others = Enumerable.Range(0, 3).Select(_ => Task.Run(() =>
++        {
++            var found = 0;
++            while (!stop.IsCancellationRequested) found += RecoveryCopy.Abandoned().Length;
++            return found;
++        })).ToArray();
++        try
++        {
++            for (var i = 0; i < 100; i++)
++            {
++                var copy = RecoveryCopy.Create([1, 2, 3], "Letter");
++                Assert.Equal([1, 2, 3], copy.Read());
++                copy.Delete();
++            }
++        }
++        finally { stop.Cancel(); }
++        Assert.Equal(0, (await Task.WhenAll(others)).Sum());
++    }
++
++    /// <summary>The user must be able to trust that Run runs what they have just read.</summary>
++    [Fact]
++    public void The_chat_does_not_change_an_open_macro_window()
++    {
++        Exception? failure = null;
++        var thread = new Thread(() =>
++        {
++            try
++            {
++                using var window = new MacroForm((_, _) => throw new InvalidOperationException("Nobody pressed Run")) { Opacity = 0 };
++                static IEnumerable<Control> All(Control c) => c.Controls.Cast<Control>().SelectMany(x => All(x).Prepend(x));
++                window.Propose("First", "Print(1);");
++                window.Show();
++                window.Propose("Second", "Print(2);");
++                Assert.Equal("Print(1);", All(window).OfType<CodeEditor>().Single().Code);
++                Assert.Equal("First* - Macro", window.Text);
++                Assert.All(All(window).OfType<DevExpress.XtraEditors.SimpleButton>().Where(b => b.Text != "Show"), b => Assert.False(b.Enabled)); // the code is not on the screen yet
++                window.Running = true;
++                window.Close();
++                Assert.False(window.IsDisposed);
++                Assert.Empty(MacroFiles.Names());
++            }
++            catch (Exception e) { failure = e; }
++        });
++        thread.SetApartmentState(ApartmentState.STA);
++        thread.Start();
++        thread.Join();
++        if (failure != null) throw new Exception(failure.Message, failure);
++    }
++
+     [Fact]
+     public void Half_and_empty_copies_are_cleaned_up()
+     {
+         Directory.CreateDirectory(RecoveryCopy.Folder);
+--- a/Woord/Form1.cs
++++ b/Woord/Form1.cs
+@@ -3,8 +3,9 @@
+ using DevExpress.XtraEditors;
+ using DevExpress.XtraRichEdit;
+ using DevExpress.XtraRichEdit.Commands;
+ using DevExpress.XtraRichEdit.Services;
++using Woord.Macros;
+ using Woord.Pdf;
+ using Woord.Sheets;
+ 
+ namespace Woord
+@@ -68,9 +69,9 @@
+             // Double-click / "Open with" passes the file as the first argument.
+             var args = Environment.GetCommandLineArgs();
+             Shown += (_, _) =>
+             {
+-                if (args is [_, Program.Recover, var copy]) { OpenRecovered(copy); return; }
++                if (args is [_, Program.Recover, var copy]) { OpenRecovered(RecoveryCopy.Claim(copy)); return; }
+                 var file = args.Length > 1 && File.Exists(args[1]);
+                 if (file) OpenFile(args[1]);
+                 OfferRecovery(here: !file);
+             };

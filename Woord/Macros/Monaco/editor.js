@@ -1,10 +1,10 @@
-// The page side of CodeEditor.cs. Messages in: code, problems, dark, press. Messages out: ready, code, key with the time.
+// The page side of CodeEditor.cs. Messages in: code, problems, dark, start, press, mark. Messages out: loaded, ready, code, key, mark.
 const host = window.chrome.webview;
 
 require.config({ paths: { vs: 'vs' } });
 require(['vs/editor/editor.main'], () => {
     const editor = monaco.editor.create(document.getElementById('code'), {
-        language: 'csharp', automaticLayout: true, minimap: { enabled: false }, scrollBeyondLastLine: false, ariaLabel: 'Macro',
+        language: 'csharp', automaticLayout: true, readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, ariaLabel: 'Macro',
         // A macro may come from the chat: nothing may hide to the right, and no link in it may lead out.
         wordWrap: 'on', links: false, unicodeHighlight: { nonBasicASCII: false, invisibleCharacters: true, ambiguousCharacters: true }
     });
@@ -20,12 +20,13 @@ require(['vs/editor/editor.main'], () => {
         if (!key) return;
         e.preventDefault();
         e.stopPropagation();
-        if (!e.browserEvent.repeat) host.postMessage({ key, at: Date.now() });
+        if (!e.browserEvent.repeat) host.postMessage({ key });
     });
 
     host.addEventListener('message', ({ data }) => {
         // A button of the window goes past here too, so that what was typed just before it arrives first.
-        if (data.press) host.postMessage({ key: data.press, at: Date.now() });
+        if (data.press) host.postMessage({ key: data.press });
+        if (data.mark) host.postMessage({ mark: true });
         if (data.dark !== undefined) monaco.editor.setTheme(data.dark ? 'vs-dark' : 'vs');
         if (data.code !== undefined) {
             model.setValue(data.code);
@@ -45,6 +46,11 @@ require(['vs/editor/editor.main'], () => {
                 editor.revealLineInCenterIfOutsideViewport(problems[0].line);
             }
         }
+        if (data.start) {
+            // Not earlier: the code of Woord would replace what was typed before it came.
+            editor.updateOptions({ readOnly: false });
+            host.postMessage({ ready: true });
+        }
     });
-    host.postMessage({ ready: true });
+    host.postMessage({ loaded: true });
 });

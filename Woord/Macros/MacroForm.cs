@@ -64,8 +64,8 @@ public sealed class MacroForm : XtraForm
         run.Enabled = save.Enabled = false;
         editor.ReadyChanged += () => run.Enabled = save.Enabled = editor.Ready; // nobody runs what is not on the screen
         show.Click += (_, _) => { if (proposal is { } wanted && LeaveCode()) ShowProposal(wanted.Name, wanted.Code); };
-        editor.RunPressed += Run;
-        editor.SavePressed += () => { if (!running) Save(); };
+        editor.RunPressed += () => { if (Listening) Run(); };
+        editor.SavePressed += () => { if (Listening) Save(); };
         editor.CodeChanged += ShowTitle;
         name.EditValueChanged += (_, _) => ShowTitle();
     }
@@ -81,6 +81,12 @@ public sealed class MacroForm : XtraForm
             if (!value) editor.IgnoreEarlierKeys();
         }
     }
+
+    /// <summary>
+    /// Run and Save come by way of the browser, so they can arrive when a macro runs or a question is open, here or in the
+    /// document window. A question disables this window, which Enabled does not show but CanFocus does.
+    /// </summary>
+    bool Listening => !running && CanFocus;
 
     string MacroName => name.Text.Trim();
     bool Changed => !Same(editor.Code, saved);
@@ -156,7 +162,7 @@ public sealed class MacroForm : XtraForm
 
     async void Run()
     {
-        if (running || !Save()) return; // a macro that never ends takes the window with it, but not the code
+        if (!Save()) return; // a macro that never ends takes the window with it, but not the code
         if (proposal == null) bar.Visible = false;
         output.Text = "";
         await runMacro(MacroName, editor.Code);
