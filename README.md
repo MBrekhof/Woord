@@ -77,4 +77,10 @@ with Windows 11.
   the size of the first page.
 - A PDF page that cannot be read stays a picture, and the status bar says so.
 
+## Licence
+
+[MIT](LICENSE). This covers the code of Woord itself. DevExpress is a commercial product, and you need a licence of your own to
+build with it. The code editor for macros is [Monaco](https://github.com/microsoft/monaco-editor) by Microsoft, also MIT; its licence
+and notices are in `Woord/Macros/Monaco`.
+
 More: [writing macros](docs/macros.md), and [how Woord is built, and why](docs/design.md).

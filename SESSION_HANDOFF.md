@@ -1,7 +1,6 @@
 # Session handoff, 2026-12-26
 
-Macros (MACRO-001) are on branch `feature/macros`, pushed, not merged: that waits for Martin. Everything before it is on
-`master`. All 258 tests pass.
+Everything is merged into `master` and pushed. All 258 tests pass.
 
 ## Built
 
@@ -17,7 +16,8 @@ Macros (MACRO-001) are on branch `feature/macros`, pushed, not merged: that wait
 | DOC-001 | `f3770ea` | README with two screenshots |
 | REV-002 | `ff6f2fe` | Fixes from a Gemini review of `c18c39f` |
 | MACRO-001 | `4eee4a8`, `149a829` | Macros in C#, with Monaco as code window; fixes from a second Gemini review |
-| MACRO-002 | the commit with this text | `docs/macros.md`: how to write a macro, with nine examples; README |
+| MACRO-002 | `54c97ec` | `docs/macros.md`: how to write a macro, with nine examples; README |
+| DOC-002 | the commit with this text | MIT licence |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.
@@ -28,8 +28,7 @@ message by mistake; the commit after it has the right text.
   saves the macro first; after a freeze the next window offers the document as it was before the macro.
 - The fixes after the second Gemini review of the macros (about 40 lines) were read by no reviewer; they are listed at the end
   of `docs/reviews/2026-12-26-macro-001/round-3-implementation-decisions.md`.
-- Not tried with macros: a real model that writes one (the tool and the window were tested apart from each other), and a computer
-  without the WebView2 Runtime.
+- Martin had the chat write a macro with a real model and ran it: it works. Not tried: a computer without the WebView2 Runtime.
 - Martin sends the report in `docs/devexpress-form-location.md` to DevExpress.
 - The fixes of REV-002 (about 150 lines, nearly all with a test) were read by no reviewer. The decisions per finding are in
   `docs/reviews/2026-12-26-fixes`.
