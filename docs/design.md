@@ -43,9 +43,12 @@ by `Markdown` (Markdig to HTML to `InsertHtmlText`). Pictures and raw HTML are l
 at once, and its address could carry document text to a stranger. Document text counts as untrusted in the instructions.
 
 **D4. MCP.** Woord is an MCP client, using the official `ModelContextProtocol` SDK. Its `McpClientTool` is an
-`AIFunction`, so MCP tools join the same tool list as D3. Servers (stdio command or HTTP URL) are configured in the
-settings dialog. Each MCP tool call asks the user first, with an allow-for-this-session choice. Hosting an MCP server
-is left for later.
+`AIFunction`, so MCP tools join the same tool list as D3. Servers (a command or a web address) have their own settings
+screen. They connect at the first question and stay up until Woord closes. Each call asks the user first and shows all it
+sends, because the model decides on it after reading text of others. "Until Woord closes" is only offered for tools that
+the server calls read-only. Woord starts the processes itself instead of through the SDK: a command then works as at the
+prompt, is never looked up in the folder of a document, and always ends with Woord. A server gets a minimal environment,
+not Woord's own. Hosting an MCP server is left for later.
 
 **D5. Mail merge.** One class turns a source into a `DataTable`: CSV (`TextFieldParser` from the BCL, delimiter
 detected) or a database (SQL Server, PostgreSQL, SQLite) through `DbProviderFactory`, a connection string and a SELECT

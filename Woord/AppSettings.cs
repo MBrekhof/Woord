@@ -20,6 +20,8 @@ public sealed class AppSettings
 
     [JsonIgnore] public AiProfile? AiProfile => AiProfiles.Find(p => p.Name == ActiveAiProfile) ?? AiProfiles.FirstOrDefault();
 
+    public List<McpServerSettings> McpServers { get; set; } = [];
+
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
     public static string DefaultPath { get; } =

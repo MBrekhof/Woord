@@ -17,6 +17,7 @@ namespace Woord
         BarEditItem modelChoice = null!;
         BarButtonItem chatButton = null!;
         AiClient ai = null!;
+        McpConnections mcp = null!;
         ChatPanel? chat;
         SplitterControl? chatSplitter;
 
@@ -25,6 +26,8 @@ namespace Woord
             ai = new AiClient(() => settings.AiProfile);
             AIExtensionsContainerDesktop.Default.RegisterChatClient(ai);
             AttachTextCommands();
+            mcp = new McpConnections(() => settings.McpServers, (call, cancellation) => this.InvokeAsync(() => ApprovalForm.Ask(this, call), cancellation));
+            FormClosed += (_, _) => Task.Run(async () => await mcp.DisposeAsync()).Wait(TimeSpan.FromSeconds(5)); // longer than McpConnection waits for a process
 
             chatButton = Button("Chat", "icon%20builder/actions_comment;Svg", "Ask questions about the document, or have it changed", ToggleChat);
             chatButton.ButtonStyle = BarButtonStyle.Check;
@@ -36,10 +39,11 @@ namespace Woord
                 if (modelChoice.EditValue is not string name || name == settings.ActiveAiProfile) return;
                 SaveSettings(s => s.ActiveAiProfile = name);
             };
+            var servers = Button("MCP Servers", "dashboards/servermode;Svg", "Give the chat tools of MCP servers, to look things up outside the document", ShowMcpSettings);
             var hint = new BarStaticItem { Caption = "Select text and right-click it to proofread,\r\ntranslate, summarize or rewrite it." };
 
             var page = new RibbonPage("AI");
-            foreach (var (text, items) in new (string, BarItem[])[] { ("Assistant", [chatButton]), ("Model", [modelChoice, setup]), ("In the Text", [hint]) })
+            foreach (var (text, items) in new (string, BarItem[])[] { ("Assistant", [chatButton]), ("Model", [modelChoice, setup]), ("Tools", [servers]), ("In the Text", [hint]) })
             {
                 var group = new RibbonPageGroup(text) { CaptionButtonVisible = DevExpress.Utils.DefaultBoolean.False };
                 group.ItemLinks.AddRange(items);
@@ -81,6 +85,14 @@ namespace Woord
             ShowModels();
         }
 
+        void ShowMcpSettings()
+        {
+            using var form = new McpSettingsForm(settings.McpServers);
+            if (form.ShowDialog(this) != DialogResult.OK) return;
+            SaveSettings(s => s.McpServers = form.Servers);
+            mcp.Retry();
+        }
+
         void ToggleChat()
         {
             if (chatButton.Down && settings.AiProfile == null) ShowAiSettings();
@@ -92,7 +104,7 @@ namespace Woord
             if (chat == null)
             {
                 string[] MergeFields() => records == null ? [] : [.. records.Columns.Cast<DataColumn>().Select(c => c.ColumnName)];
-                chat = new ChatPanel(ai, new DocumentTools(richEditControl, MergeFields), () => []) { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(380) };
+                chat = new ChatPanel(ai, new DocumentTools(richEditControl, MergeFields), mcp) { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(380) };
                 chatSplitter = new SplitterControl { Dock = DockStyle.Right };
                 Controls.Add(chatSplitter);
                 Controls.Add(chat);

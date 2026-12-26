@@ -24,14 +24,14 @@ public sealed class ChatPanel : XtraUserControl
 
     readonly IChatClient client;
     readonly DocumentTools document;
-    readonly Func<IEnumerable<AITool>> tools;
+    readonly McpConnections mcp;
     readonly List<ChatMessage> history = [];
     CancellationTokenSource? running;
 
-    public ChatPanel(IChatClient model, DocumentTools document, Func<IEnumerable<AITool>> tools)
+    public ChatPanel(IChatClient model, DocumentTools document, McpConnections mcp)
     {
         this.document = document;
-        this.tools = tools;
+        this.mcp = mcp;
         // With the details, the model reads why a tool failed and can try something else.
         client = new ChatClientBuilder(model).UseFunctionInvocation(configure: c => c.IncludeDetailedErrors = true).Build();
 
@@ -73,6 +73,7 @@ public sealed class ChatPanel : XtraUserControl
         running = null; // what still comes in belongs to the old conversation
         send.Text = "Send";
         history.Clear();
+        mcp.Retry();
         conversation.CreateNewDocument();
         var font = conversation.Document.DefaultCharacterProperties;
         (font.FontName, font.FontSize) = ("Segoe UI", 10);
@@ -111,9 +112,15 @@ public sealed class ChatPanel : XtraUserControl
             start = End();
         }
 
+        void Report(string line, bool error)
+        {
+            if (!IsDisposed && running == cancel) AddLine(line, color: error ? DXSkinColors.ForeColors.Critical : DXSkinColors.ForeColors.DisabledText);
+        }
+
         try
         {
-            List<AITool> available = [.. document.Functions(), .. tools()];
+            List<AITool> available = [.. document.Functions(), .. await mcp.ToolsAsync(Report, cancel.Token)];
+            start = End();
             await foreach (var update in client.GetStreamingResponseAsync([.. history, message], new() { Instructions = Instructions, Tools = available }, cancel.Token))
             {
                 if (IsDisposed || running != cancel) return;
@@ -128,7 +135,7 @@ public sealed class ChatPanel : XtraUserControl
                     else if (content is FunctionCallContent call)
                     {
                         Finish();
-                        AddLine(call.Name.Replace('_', ' '), color: DXSkinColors.ForeColors.DisabledText);
+                        AddLine(call.Name.Replace("__", ": ").Replace('_', ' '), color: DXSkinColors.ForeColors.DisabledText);
                         start = End();
                     }
             }
