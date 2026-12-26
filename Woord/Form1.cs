@@ -1,22 +1,208 @@
-﻿using DevExpress.XtraBars.Ribbon;
+﻿using DevExpress.XtraBars;
+using DevExpress.XtraBars.Ribbon;
+using DevExpress.XtraEditors;
+using DevExpress.XtraRichEdit;
+using DevExpress.XtraRichEdit.Commands;
+using DevExpress.XtraRichEdit.Services;
+using Woord.Pdf;
 
 namespace Woord
 {
     public partial class Form1 : RibbonForm
     {
+        const string OpenFilter = "All documents|*.docx;*.doc;*.docm;*.dotx;*.dotm;*.dot;*.rtf;*.odt;*.txt;*.htm;*.html;*.mht;*.epub;*.xml;*.pdf"
+            + "|Word documents|*.docx;*.doc;*.docm;*.dotx;*.dotm;*.dot|PDF, converted to an editable document|*.pdf|All files|*.*";
+
+        CancellationTokenSource? conversion;
+        string? title;
+
         public Form1()
         {
             InitializeComponent();
+            InitializeRibbon();
             InitializeRichEditControl();
             ribbonControl.SelectedPage = homeRibbonPage1;
         }
-        void InitializeRichEditControl()
+
+        void InitializeRibbon()
         {
-            // Double-click / "Open with" passes the file as the first argument.
-            var args = Environment.GetCommandLineArgs();
-            if (args.Length > 1 && System.IO.File.Exists(args[1]))
-                richEditControl.LoadDocument(args[1]);
+            var export = new BarButtonItem(ribbonControl.Manager, "Export to PDF")
+            {
+                Hint = "Save a copy of this document as PDF",
+                RibbonStyle = RibbonItemStyles.Large
+            };
+            export.ImageOptions.ImageUri.Uri = "export/exporttopdf;Svg";
+            export.ItemClick += (_, _) => ExportToPdf();
+            commonRibbonPageGroup1.ItemLinks.Insert(6, export); // after Save As
+
+            siStatus.Caption = "";
+            siInfo.Visibility = BarItemVisibility.Never;
+            cancelItem.ItemClick += (_, _) => conversion?.Cancel();
+            ribbonStatusBar.ItemLinks.Add(cancelItem);
         }
 
+        readonly BarButtonItem cancelItem = new() { Caption = "Cancel", Visibility = BarItemVisibility.Never };
+
+        void InitializeRichEditControl()
+        {
+            // The built-in Open command would load a PDF as garbage text, so every way to open a file goes through OpenFile.
+            richEditControl.ReplaceService<IRichEditCommandFactoryService>(
+                new CommandFactory(richEditControl, richEditControl.GetService<IRichEditCommandFactoryService>()!, ShowOpenDialog));
+            richEditControl.DocumentClosing += (_, e) => e.Cancel = !ConfirmClose();
+            richEditControl.DocumentLoaded += (_, _) => ShowTitle(title);
+            richEditControl.EmptyDocumentCreated += (_, _) => { siStatus.Caption = ""; ShowTitle(null); };
+            richEditControl.ModifiedChanged += (_, _) => ShowTitle(title);
+            ShowTitle(null);
+
+            // Double-click / "Open with" passes the file as the first argument.
+            var args = Environment.GetCommandLineArgs();
+            if (args.Length > 1 && File.Exists(args[1]))
+                Shown += (_, _) => OpenFile(args[1]);
+        }
+
+        /// <summary>The title of a converted PDF is not its file name: the document has not been saved yet.</summary>
+        void ShowTitle(string? unsavedTitle)
+        {
+            title = unsavedTitle;
+            var file = Path.GetFileName(richEditControl.Options.DocumentSaveOptions.CurrentFileName);
+            Text = $"{(string.IsNullOrEmpty(file) ? title ?? "New document" : file)}{(richEditControl.Modified ? "*" : "")} - Woord";
+        }
+
+        void ShowOpenDialog()
+        {
+            using var dialog = new XtraOpenFileDialog { Filter = OpenFilter };
+            if (dialog.ShowDialog(this) == DialogResult.OK && ConfirmClose()) OpenFile(dialog.FileName);
+        }
+
+        async void OpenFile(string path)
+        {
+            if (conversion != null) return; // one at a time
+            try
+            {
+                if (PdfToDocumentConverter.IsPdf(path)) await OpenPdf(path);
+                else
+                {
+                    title = null;
+                    richEditControl.LoadDocument(path);
+                    siStatus.Caption = "";
+                }
+            }
+            catch (OperationCanceledException) { siStatus.Caption = "Cancelled"; }
+            catch (Exception e)
+            {
+                siStatus.Caption = "";
+                if (!IsDisposed) XtraMessageBox.Show(this, $"{Path.GetFileName(path)} could not be opened.\n\n{e.Message}", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        async Task OpenPdf(string path)
+        {
+            using var cancel = conversion = new CancellationTokenSource();
+            var progress = new Progress<string>(text => { if (conversion != null) siStatus.Caption = $"{Path.GetFileName(path)}: {text}"; });
+            ribbonControl.Enabled = richEditControl.Enabled = false;
+            cancelItem.Visibility = BarItemVisibility.Always;
+            try
+            {
+                var bytes = await File.ReadAllBytesAsync(path, cancel.Token);
+                PdfConversion? result = null;
+                for (string? password = null; result == null;)
+                    try
+                    {
+                        var current = password;
+                        result = await Task.Run(() => PdfToDocumentConverter.Convert(new MemoryStream(bytes), current, progress, cancel.Token));
+                    }
+                    catch (DevExpress.Pdf.PdfIncorrectPasswordException)
+                    {
+                        password = AskPassword(path, retry: password != null) ?? throw new OperationCanceledException();
+                    }
+                cancel.Token.ThrowIfCancellationRequested();
+
+                richEditControl.LoadDocument(result.Docx, DocumentFormat.OpenXml);
+                // No current file name, so Save asks for one instead of writing over the PDF.
+                var options = richEditControl.Options.DocumentSaveOptions;
+                options.CurrentFileName = "";
+                options.DefaultFileName = Path.GetFileNameWithoutExtension(path) + ".docx";
+                richEditControl.Modified = true;
+                ShowTitle(Path.GetFileNameWithoutExtension(path) + " (converted)"); // also the name for Export, so not that of the source
+                conversion = null; // late progress reports must not overwrite the result
+                siStatus.Caption = string.Join("  ", [
+                    $"Converted {result.Pages} page{(result.Pages == 1 ? "" : "s")}{(result.RecognizedPages > 0 ? $", {result.RecognizedPages} read from scans" : "")}.",
+                    .. result.Notes]);
+            }
+            finally
+            {
+                conversion = null;
+                if (!IsDisposed)
+                {
+                    ribbonControl.Enabled = richEditControl.Enabled = true;
+                    cancelItem.Visibility = BarItemVisibility.Never;
+                    richEditControl.Focus();
+                }
+            }
+        }
+
+        string? AskPassword(string path, bool retry)
+        {
+            using var edit = new TextEdit();
+            edit.Properties.UseSystemPasswordChar = true;
+            var args = new XtraInputBoxArgs
+            {
+                Owner = this,
+                Caption = Path.GetFileName(path),
+                Prompt = retry ? "That password is not correct. Try again:" : "This PDF is protected. Password:",
+                Editor = edit,
+                DefaultResponse = ""
+            };
+            return XtraInputBox.Show(args) as string;
+        }
+
+        void ExportToPdf()
+        {
+            var name = richEditControl.Options.DocumentSaveOptions.CurrentFileName;
+            using var dialog = new XtraSaveFileDialog
+            {
+                Filter = "PDF|*.pdf",
+                DefaultExt = "pdf",
+                InitialDirectory = string.IsNullOrEmpty(name) ? "" : Path.GetDirectoryName(name),
+                FileName = (string.IsNullOrEmpty(name) ? title ?? "Document" : Path.GetFileNameWithoutExtension(name)) + ".pdf"
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                richEditControl.ExportToPdf(dialog.FileName);
+                siStatus.Caption = $"Saved {dialog.FileName}";
+            }
+            catch (Exception e)
+            {
+                XtraMessageBox.Show(this, $"The PDF could not be saved.\n\n{e.Message}", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        /// <summary>Offers to save unsaved work. False means: keep the document open.</summary>
+        bool ConfirmClose()
+        {
+            if (!richEditControl.Modified) return true;
+            var answer = XtraMessageBox.Show(this, "Do you want to save your changes?", "Woord", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+            return answer == DialogResult.No || answer == DialogResult.Yes && richEditControl.SaveDocument();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            base.OnFormClosing(e);
+            if (e.Cancel) return;
+            e.Cancel = !ConfirmClose();
+            if (!e.Cancel) conversion?.Cancel();
+        }
+
+        sealed class CommandFactory(IRichEditControl control, IRichEditCommandFactoryService inner, Action open) : IRichEditCommandFactoryService
+        {
+            public RichEditCommand CreateCommand(RichEditCommandId id) =>
+                id == RichEditCommandId.FileOpen ? new OpenCommand(control, open) : inner.CreateCommand(id);
+        }
+
+        sealed class OpenCommand(IRichEditControl control, Action open) : LoadDocumentCommand(control)
+        {
+            protected override void ExecuteCore() => open();
+        }
     }
 }

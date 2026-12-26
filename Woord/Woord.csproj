@@ -11,8 +11,16 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Using Include="System.IO" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="DevExpress.Win.Design" Version="26.2.3" />
     <PackageReference Include="DevExpress.Win.BonusSkins" Version="26.2.3" />
+    <PackageReference Include="DevExpress.Docs.Pdf" Version="26.2.3" />
+    <PackageReference Include="DevExpress.Docs.Ocr" Version="26.2.3" />
+    <!-- Docs.Ocr only brings the managed half; without this Windows loads its own old onnxruntime.dll. Keep in step. -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.31.0" />
   </ItemGroup>
 
 </Project>

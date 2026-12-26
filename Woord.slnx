@@ -1,3 +1,4 @@
 <Solution>
+  <Project Path="Woord.Tests/Woord.Tests.csproj" />
   <Project Path="Woord/Woord.csproj" />
 </Solution>

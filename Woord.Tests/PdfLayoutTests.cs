@@ -1,0 +1,171 @@
+using System.Drawing;
+using Woord.Pdf;
+
+namespace Woord.Tests;
+
+/// <summary>Layout analysis on hand-placed text: 6 points per character, 12 points per line.</summary>
+public class PdfLayoutTests
+{
+    static TextAtom Atom(string text, float x, float y, float size = 10, bool bold = false) =>
+        new(text, new RectangleF(x, y, text.Length * size * 0.5f, size * 1.2f), y + size, "Arial", size, bold, false, false, false, Color.Black, size * 1.2f);
+
+    static PageContent Page(params TextAtom[] text) => new() { Size = new SizeF(595, 842), Text = [.. text] };
+
+    static List<string> Texts(IEnumerable<Block> blocks) => blocks.OfType<ParagraphBlock>().Select(p => p.Text).ToList();
+
+    [Fact]
+    public void Wrapped_lines_become_one_paragraph_and_a_short_line_ends_it()
+    {
+        var blocks = PdfLayout.Analyze(Page(
+            Atom("The quick brown fox jumps over the lazy dog and then it", 72, 100),
+            Atom("goes home.", 72, 112),
+            Atom("A second paragraph starts here and it also runs on to a", 72, 124),
+            Atom("next line.", 72, 136)));
+
+        Assert.Equal(["The quick brown fox jumps over the lazy dog and then it goes home.",
+            "A second paragraph starts here and it also runs on to a next line."], Texts(blocks));
+    }
+
+    [Fact]
+    public void Words_drawn_one_by_one_get_their_spaces_back()
+    {
+        var blocks = PdfLayout.Analyze(Page(Atom("Hello", 72, 100), Atom("world", 100, 100), Atom("!", 125, 100)));
+        Assert.Equal(["Hello world!"], Texts(blocks));
+    }
+
+    [Theory]
+    [InlineData("a hyphen that breaks the infor-", "mation in two", "a hyphen that breaks the information in two")]
+    [InlineData("a solution that is mostly well-", "received by all", "a solution that is mostly well-received by all")]
+    public void Hyphen_at_the_end_of_a_line(string first, string second, string expected) =>
+        Assert.Equal([expected], Texts(PdfLayout.Analyze(Page(Atom(first, 72, 100), Atom(second, 72, 112)))));
+
+    [Fact]
+    public void An_address_keeps_its_lines()
+    {
+        var blocks = PdfLayout.Analyze(Page(
+            Atom("Northwind Traders", 72, 100),
+            Atom("One Portals Way, Twin Points WA, 98156", 72, 112),
+            Atom("1-206-555-1417", 72, 124),
+            Atom("northwind@mail.com", 72, 136)));
+        Assert.Equal(4, blocks.Count);
+    }
+
+    [Fact]
+    public void Centred_lines_that_were_broken_by_hand_stay_apart()
+    {
+        var blocks = PdfLayout.Analyze(Page(Atom("Steven Buchanan,", 260, 100), Atom("14 Garrett Hill, London, SW1 8JR", 220, 112), Atom(new string('x', 90), 75, 160)));
+        Assert.Equal(3, blocks.Count);
+    }
+
+    [Fact]
+    public void Two_lines_far_apart_are_two_paragraphs() =>
+        Assert.Equal(["Chapter One: the introduction", "Body text here"], Texts(PdfLayout.Analyze(Page(Atom("Chapter One: the introduction", 72, 30), Atom("Body text here", 72, 330)))));
+
+    [Fact]
+    public void Newspaper_columns_are_read_one_after_the_other()
+    {
+        var text = new List<TextAtom>();
+        for (var i = 0; i < 6; i++)
+        {
+            text.Add(Atom($"left column line {i} with enough text", 72, 100 + i * 12));
+            text.Add(Atom($"right column line {i} with enough tex", 320, 100 + i * 12));
+        }
+        var all = string.Join(" ", Texts(PdfLayout.Analyze(Page([.. text]))));
+        Assert.True(all.IndexOf("left column line 5") < all.IndexOf("right column line 0"), all);
+    }
+
+    [Fact]
+    public void Ruling_lines_become_a_table_with_the_text_in_its_cells()
+    {
+        var page = Page(Atom("a1", 80, 105), Atom("b1", 180, 105), Atom("a2", 80, 125), Atom("b2", 180, 125));
+        foreach (var y in new[] { 100, 120, 140 }) page.Rules.Add(new RuleLine(72, y, 272, y));
+        foreach (var x in new[] { 72, 172, 272 }) page.Rules.Add(new RuleLine(x, 100, x, 140));
+
+        var table = Assert.IsType<TableBlock>(Assert.Single(PdfLayout.Analyze(page)));
+        Assert.Equal(["a1", "b1", "a2", "b2"], table.Cells.SelectMany(c => Texts(c.Content)));
+    }
+
+    [Fact]
+    public void Columns_without_lines_become_tabs()
+    {
+        var blocks = PdfLayout.Analyze(Page(Atom("Phone:", 72, 100), Atom("030-0074321", 200, 100)));
+        var row = Assert.IsType<ParagraphBlock>(Assert.Single(blocks));
+        Assert.Equal("Phone:\t030-0074321", row.Text);
+        Assert.Equal(128, Assert.Single(row.TabStops), 1f);
+    }
+
+    [Fact]
+    public void A_footnote_mark_is_raised_and_stays_with_its_word()
+    {
+        var mark = Atom("1", 98, 99, size: 6);
+        var block = Assert.IsType<ParagraphBlock>(Assert.Single(PdfLayout.Analyze(Page(Atom("Hello", 72, 100), mark))));
+        Assert.Equal("Hello1", block.Text);
+        Assert.Equal(1, block.Runs[^1].Style.Script);
+    }
+
+    [Fact]
+    public void Repeating_headers_and_page_numbers_leave_the_body()
+    {
+        var pages = Enumerable.Range(1, 3).Select(n => Page(
+            Atom("Annual report", 72, 30), Atom($"Body of page {n} is different {new string('x', n)}", 72, 300), Atom($"Page {n}", 280, 800))).ToList();
+        var (header, footer) = PdfLayout.TakeRunningText(pages);
+
+        Assert.Equal("Annual report", Assert.Single(header).Text);
+        Assert.Equal($"Page {PdfLayout.PageNumber}", Assert.Single(footer).Text);
+        Assert.All(pages, p => Assert.StartsWith("Body", Assert.Single(p.Text).Text));
+    }
+
+    [Theory]
+    [InlineData("Invoice 1001", "Invoice 1002", "Invoice 1003", "Invoice 1004")]
+    [InlineData("Chapter One", "Chapter One", "Chapter Two", "Chapter Two")]
+    public void Headers_that_differ_stay_on_their_page(params string[] headers)
+    {
+        var pages = headers.Select((h, i) => Page(Atom(h, 72, 30), Atom($"Body {new string('q', i + 1)}", 72, 300))).ToList();
+        var (header, footer) = PdfLayout.TakeRunningText(pages);
+        Assert.Empty(header.Concat(footer));
+        Assert.Equal(headers, pages.Select(p => p.Text[0].Text));
+    }
+
+    [Fact]
+    public void A_table_inside_a_cell_keeps_its_text_once()
+    {
+        var page = Page(Atom("n1", 90, 113), Atom("n2", 180, 113), Atom("n3", 90, 133), Atom("n4", 180, 133), Atom("outer", 290, 130));
+        void Grid(float[] xs, float[] ys)
+        {
+            foreach (var y in ys) page.Rules.Add(new RuleLine(xs[0], y, xs[^1], y));
+            foreach (var x in xs) page.Rules.Add(new RuleLine(x, ys[0], x, ys[^1]));
+        }
+        Grid([72, 272, 472], [100, 200]);
+        Grid([80, 170, 260], [110, 130, 150]);
+        var texts = PdfLayout.Analyze(page).OfType<TableBlock>().SelectMany(t => t.Cells).SelectMany(c => Texts(c.Content));
+        Assert.Equal(["n1", "n2", "n3", "n4", "outer"], texts.Order());
+    }
+
+    [Fact]
+    public void A_drawing_with_very_many_lines_does_not_hang()
+    {
+        var page = Page(Atom("Map", 72, 100));
+        for (var i = 0; i < 100_000; i++) page.Rules.Add(new RuleLine(i % 200 * 12, i / 200 * 12, i % 200 * 12 + 4, i / 200 * 12));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(["Map"], Texts(PdfLayout.Analyze(page)));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), watch.Elapsed.ToString());
+    }
+
+    [Fact]
+    public void A_sentence_that_crosses_the_page_is_joined()
+    {
+        var one = PdfLayout.Analyze(Page(Atom("This sentence starts on page one and", 72, 700)));
+        var two = PdfLayout.Analyze(Page(Atom("ends on page two.", 72, 72)));
+        Assert.True(PdfLayout.JoinAcrossPages(one, two));
+        Assert.Empty(two);
+        Assert.Equal(["This sentence starts on page one and ends on page two."], Texts(one));
+    }
+
+    [Theory]
+    [InlineData("certi\uFB01 ed", "certified")]
+    [InlineData("o\uFB03ce", "office")]
+    [InlineData("sta\uFB00 and", "staff and")]
+    [InlineData("\uF0B7 item", "\u2022 item")]
+    public void Ligatures_and_symbol_bullets_become_plain_text(string raw, string expected) =>
+        Assert.Equal([expected], Texts(PdfLayout.Analyze(Page(Atom(raw, 72, 100)))));
+}
