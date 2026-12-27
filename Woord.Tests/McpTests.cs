@@ -39,6 +39,14 @@ static class Program
             window.Join();
             return;
         }
+        if (args is ["--save", var folder])
+        {
+            var window = new Thread(() => SafeFileTests.SaveInWindow(folder));
+            window.SetApartmentState(ApartmentState.STA);
+            window.Start();
+            window.Join();
+            return;
+        }
         if (args is not ["--mcp", ..]) return; // the test runner does not come this way
         static McpServerTool Tool(Delegate method, string name, bool readOnly = false) => McpServerTool.Create(method, new() { Name = name, ReadOnly = readOnly, Description = "About " + name });
         if (args.Contains("refuse"))

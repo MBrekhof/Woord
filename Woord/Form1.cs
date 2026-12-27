@@ -1,9 +1,12 @@
-﻿using DevExpress.Office.Services;
+﻿using System.Runtime.CompilerServices;
+using DevExpress.Office.Internal;
+using DevExpress.Office.Services;
 using DevExpress.XtraBars;
 using DevExpress.XtraBars.Ribbon;
 using DevExpress.XtraEditors;
 using DevExpress.XtraRichEdit;
 using DevExpress.XtraRichEdit.Commands;
+using DevExpress.XtraRichEdit.Internal;
 using DevExpress.XtraRichEdit.Services;
 using DevExpress.XtraSpreadsheet.Services;
 using Woord.Macros;
@@ -58,9 +61,10 @@ namespace Woord
 
         void InitializeRichEditControl()
         {
-            // The built-in Open command would load a PDF as garbage text, so every way to open a file goes through OpenFile.
+            // The built-in Open command would load a PDF as garbage text, so every way to open a file goes through OpenFile. The
+            // built-in Save empties the file before it writes, so every way to save goes through Save.
             richEditControl.ReplaceService<IRichEditCommandFactoryService>(
-                new CommandFactory(richEditControl, richEditControl.GetService<IRichEditCommandFactoryService>()!, ShowOpenDialog));
+                new CommandFactory(this, richEditControl.GetService<IRichEditCommandFactoryService>()!));
             richEditControl.DocumentClosing += (_, e) => e.Cancel = !ConfirmClose();
             richEditControl.DocumentLoaded += (_, _) => { chat?.Stop(); RefreshRecord(); ShowTitle(title); };
             var save = richEditControl.Options.DocumentSaveOptions;
@@ -212,7 +216,7 @@ namespace Woord
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
             try
             {
-                richEditControl.ExportToPdf(dialog.FileName);
+                SafeFile.Write(dialog.FileName, richEditControl.ExportToPdf);
                 siStatus.Caption = $"Saved {dialog.FileName}";
             }
             catch (Exception e)
@@ -221,13 +225,55 @@ namespace Woord
             }
         }
 
+        /// <summary>False when the user cancelled, or when it went wrong and the user has been told.</summary>
+        bool SaveOrTell(bool ask = false)
+        {
+            try { return Save(ask); }
+            catch (Exception e)
+            {
+                XtraMessageBox.Show(this, $"The document could not be saved.\n\n{e.Message}", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
+            }
+        }
+
+        /// <summary>Asks for a name when there is none yet, or when <paramref name="ask"/> says so (Save As), with the dialog of the editor.</summary>
+        internal bool Save(bool ask = false)
+        {
+            var options = richEditControl.Options.DocumentSaveOptions;
+            if (!ask && !string.IsNullOrEmpty(options.CurrentFileName) && options.CurrentFormat != DocumentFormat.Undefined)
+            {
+                SaveTo(options.CurrentFileName, options.CurrentFormat, saveAs: false);
+                return true;
+            }
+            using var dialog = new DocumentExportHelper(EditorLocks.ModelOf(((IRichEditControl)richEditControl).InnerControl));
+            if (dialog.InvokeExportDialog(this, richEditControl.GetService<IDocumentExportManagerService>()) is not { } target) return false;
+            SaveTo(target.FileName, target.Exporter.Format, saveAs: true);
+            return true;
+        }
+
+        /// <summary>What the editor does itself, except that the old file stays until the new one is whole.</summary>
+        internal void SaveTo(string path, DocumentFormat format, bool saveAs)
+        {
+            Cursor.Current = Cursors.WaitCursor;
+            try { SafeFile.Write(path, stream => SaveDocumentToStream(((IRichEditControl)richEditControl).InnerControl, stream, new(format, path, null), saveAs)); }
+            finally { Cursor.Current = Cursors.Default; }
+            var options = richEditControl.Options.DocumentSaveOptions;
+            (options.CurrentFileName, options.CurrentFormat) = (path, format);
+            richEditControl.Modified = false;
+        }
+
+        // Internal to DevExpress, so check it at the next upgrade. The public ones do not know the path (the pictures of HTML need
+        // it) or that it is a Save As (which starts the revision and the creation date again).
+        [UnsafeAccessor(UnsafeAccessorKind.Method)]
+        static extern void SaveDocumentToStream(InnerRichEditDocumentServer server, Stream stream, ExportParameters<DocumentFormat, bool> parameters, bool isSaveAs);
+
         /// <summary>Offers to save unsaved work. False means: keep the document open.</summary>
         bool ConfirmClose()
         {
             chat?.Stop(); // or it could go on changing the document behind the question
             if (!richEditControl.Modified) return true;
             var answer = XtraMessageBox.Show(this, "Do you want to save your changes?", "Woord", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
-            return answer == DialogResult.No || answer == DialogResult.Yes && richEditControl.SaveDocument();
+            return answer == DialogResult.No || answer == DialogResult.Yes && SaveOrTell();
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -239,15 +285,28 @@ namespace Woord
             if (!e.Cancel) busy?.Cancel();
         }
 
-        sealed class CommandFactory(IRichEditControl control, IRichEditCommandFactoryService inner, Action open) : IRichEditCommandFactoryService
+        sealed class CommandFactory(Form1 form, IRichEditCommandFactoryService inner) : IRichEditCommandFactoryService
         {
             public RichEditCommand CreateCommand(RichEditCommandId id) =>
-                id == RichEditCommandId.FileOpen ? new OpenCommand(control, open) : inner.CreateCommand(id);
+                id == RichEditCommandId.FileOpen ? new OpenCommand(form)
+                : id == RichEditCommandId.FileSave ? new SaveCommand(form)
+                : id == RichEditCommandId.FileSaveAs ? new SaveAsCommand(form)
+                : inner.CreateCommand(id);
         }
 
-        sealed class OpenCommand(IRichEditControl control, Action open) : LoadDocumentCommand(control)
+        sealed class OpenCommand(Form1 form) : LoadDocumentCommand(form.richEditControl)
         {
-            protected override void ExecuteCore() => open();
+            protected override void ExecuteCore() => form.ShowOpenDialog();
+        }
+
+        sealed class SaveCommand(Form1 form) : SaveDocumentCommand(form.richEditControl)
+        {
+            protected override void ExecuteCore() => form.SaveOrTell();
+        }
+
+        sealed class SaveAsCommand(Form1 form) : SaveDocumentAsCommand(form.richEditControl)
+        {
+            protected override void ExecuteCore() => form.SaveOrTell(ask: true);
         }
     }
 }

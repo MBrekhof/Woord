@@ -1,0 +1,656 @@
+diff --git a/Woord.Tests/McpTests.cs b/Woord.Tests/McpTests.cs
+index 9c699b7..c0cfb42 100644
+--- a/Woord.Tests/McpTests.cs
++++ b/Woord.Tests/McpTests.cs
+@@ -39,6 +39,14 @@ static class Program
+             window.Join();
+             return;
+         }
++        if (args is ["--save", var folder])
++        {
++            var window = new Thread(() => SafeFileTests.SaveInWindow(folder));
++            window.SetApartmentState(ApartmentState.STA);
++            window.Start();
++            window.Join();
++            return;
++        }
+         if (args is not ["--mcp", ..]) return; // the test runner does not come this way
+         static McpServerTool Tool(Delegate method, string name, bool readOnly = false) => McpServerTool.Create(method, new() { Name = name, ReadOnly = readOnly, Description = "About " + name });
+         if (args.Contains("refuse"))
+diff --git a/Woord.Tests/SafeFileTests.cs b/Woord.Tests/SafeFileTests.cs
+new file mode 100644
+index 0000000..72c48ff
+--- /dev/null
++++ b/Woord.Tests/SafeFileTests.cs
+@@ -0,0 +1,215 @@
++using System.Diagnostics;
++using System.Security.AccessControl;
++using System.Security.Principal;
++using System.Text;
++using DevExpress.XtraRichEdit;
++using DevExpress.XtraRichEdit.Commands;
++using DevExpress.XtraRichEdit.Internal;
++
++namespace Woord.Tests;
++
++/// <summary>A save that fails halfway leaves the file as it was. The workbook window is in SheetFormTests.</summary>
++public sealed class SafeFileTests : IDisposable
++{
++    readonly string folder = Directory.CreateTempSubdirectory("woord-save").FullName;
++    string Target => Path.Combine(folder, "file.txt");
++
++    public void Dispose() => Directory.Delete(folder, recursive: true);
++
++    static Action<Stream> Text(string text) => stream => stream.Write(Encoding.UTF8.GetBytes(text));
++
++    void OnlyTheTarget() => Assert.Equal([Target], Directory.GetFiles(folder));
++
++    [Fact]
++    public void Writes_a_new_file_and_replaces_an_old_one()
++    {
++        SafeFile.Write(Target, Text("a long first version"));
++        Assert.Equal("a long first version", File.ReadAllText(Target));
++
++        var made = new DateTime(2020, 1, 2, 3, 4, 5);
++        File.SetCreationTime(Target, made);
++        var everyone = new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null), FileSystemRights.ReadAndExecute, AccessControlType.Allow);
++        var security = new FileInfo(Target).GetAccessControl();
++        security.AddAccessRule(everyone);
++        new FileInfo(Target).SetAccessControl(security);
++
++        SafeFile.Write(Target, Text("second"));
++        Assert.Equal("second", File.ReadAllText(Target));
++        Assert.Equal(made, File.GetCreationTime(Target));
++        Assert.Contains(new FileInfo(Target).GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>(),
++            r => r.IdentityReference == everyone.IdentityReference);
++        OnlyTheTarget();
++    }
++
++    [Fact]
++    public void What_goes_wrong_while_writing_changes_nothing()
++    {
++        void Halfway(Stream stream)
++        {
++            stream.Write(new byte[200000]);
++            throw new IOException("disk full");
++        }
++        Assert.Throws<IOException>(() => SafeFile.Write(Target, Halfway));
++        Assert.Empty(Directory.GetFiles(folder));
++
++        File.WriteAllText(Target, "mine");
++        Assert.Equal("disk full", Assert.Throws<IOException>(() => SafeFile.Write(Target, Halfway)).Message);
++        Assert.Equal("mine", File.ReadAllText(Target));
++        OnlyTheTarget();
++    }
++
++    [Fact]
++    public void Refuses_a_read_only_file_and_one_that_may_not_be_replaced()
++    {
++        File.WriteAllText(Target, "mine");
++        Assert.Throws<IOException>(() => SafeFile.Write(Target, _ => Assert.Fail("too late"), overwrite: false));
++        File.SetAttributes(Target, FileAttributes.ReadOnly);
++        try { Assert.Contains("file.txt is read-only", Assert.Throws<UnauthorizedAccessException>(() => SafeFile.Write(Target, _ => Assert.Fail("too late"))).Message); }
++        finally { File.SetAttributes(Target, FileAttributes.Normal); }
++        Assert.Equal("mine", File.ReadAllText(Target));
++        OnlyTheTarget();
++    }
++
++    /// <summary>A file that someone has open cannot be replaced, but often it can be written to, and that worked before.</summary>
++    [Fact]
++    public void Writes_into_a_file_that_is_open_elsewhere()
++    {
++        File.WriteAllText(Target, "a long first version");
++        using (new FileStream(Target, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) SafeFile.Write(Target, Text("second"));
++        Assert.Equal("second", File.ReadAllText(Target));
++
++        using (new FileStream(Target, FileMode.Open, FileAccess.Read, FileShare.Read))
++            Assert.Contains("file.txt", Assert.Throws<IOException>(() => SafeFile.Write(Target, Text("third"))).Message);
++        Assert.Equal("second", File.ReadAllText(Target));
++        OnlyTheTarget();
++    }
++
++    [Fact]
++    public void Says_where_the_text_is_when_writing_into_an_open_file_breaks_off()
++    {
++        File.WriteAllBytes(Target, new byte[300000]);
++        var whole = Enumerable.Repeat((byte)7, 300000).ToArray();
++        string message;
++        using (var other = new FileStream(Target, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
++        {
++            other.Lock(200000, 1000);
++            message = Assert.Throws<IOException>(() => SafeFile.Write(Target, stream => stream.Write(whole))).Message;
++        }
++        var left = Assert.Single(Directory.GetFiles(folder), f => f != Target);
++        Assert.Contains(left, message);
++        Assert.Contains("may be damaged", message);
++        Assert.Equal(whole, File.ReadAllBytes(left));
++    }
++
++    [Fact]
++    public void Writes_a_file_in_a_folder_that_takes_no_new_ones()
++    {
++        var me = WindowsIdentity.GetCurrent().User!;
++        var security = new DirectorySecurity();
++        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
++        security.AddAccessRule(new(me, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
++        var info = new DirectoryInfo(folder);
++        info.SetAccessControl(security);
++        File.WriteAllText(Target, "mine");
++        var rule = new FileSystemAccessRule(me, FileSystemRights.CreateFiles, AccessControlType.Deny);
++        security.AddAccessRule(rule);
++        info.SetAccessControl(security);
++        try
++        {
++            SafeFile.Write(Target, Text("second"));
++            Assert.Contains($"not allowed to write in {folder}", Assert.Throws<UnauthorizedAccessException>(() => SafeFile.Write(Path.Combine(folder, "new.txt"), Text("x"))).Message);
++        }
++        finally
++        {
++            security.RemoveAccessRule(rule);
++            info.SetAccessControl(security);
++        }
++        Assert.Equal("second", File.ReadAllText(Target));
++        OnlyTheTarget();
++    }
++
++    [Fact]
++    public void A_link_stays_a_link()
++    {
++        var real = Path.Combine(Directory.CreateDirectory(Path.Combine(folder, "real")).FullName, "file.txt");
++        File.WriteAllText(real, "mine");
++        try { File.CreateSymbolicLink(Target, real); }
++        catch (IOException) { return; } // Windows only allows it to an administrator or in developer mode
++        SafeFile.Write(Target, Text("second"));
++        Assert.Equal("second", File.ReadAllText(real));
++        Assert.Equal(real, new FileInfo(Target).LinkTarget);
++    }
++
++    /// <summary>In a process of its own, because a process can have only one Form1.</summary>
++    [Fact]
++    public async Task The_window_saves_without_risking_the_old_file()
++    {
++        using var other = Process.Start(new ProcessStartInfo(Path.ChangeExtension(typeof(SafeFileTests).Assembly.Location, ".exe"), ["--save", folder]) { RedirectStandardError = true })!;
++        var error = await other.StandardError.ReadToEndAsync();
++        await other.WaitForExitAsync();
++        Assert.True(other.ExitCode == 0, error);
++    }
++
++    /// <summary>What the test above starts.</summary>
++    internal static void SaveInWindow(string folder)
++    {
++        var path = Path.Combine(folder, "letter.docx");
++        using (var server = new RichEditDocumentServer { Text = "old" }) server.SaveDocument(path, DocumentFormat.OpenXml);
++        using var form = new Form1();
++        var editor = form.Controls.OfType<RichEditControl>().Single();
++        var options = editor.Options.DocumentSaveOptions;
++        editor.LoadDocument(path);
++
++        // A save that fails halfway, as on a full disk: the editor would have emptied the file by then.
++        void Fail(object? sender, EventArgs e) => throw new IOException("disk full");
++        editor.Document.AppendText(" newer");
++        editor.BeforeExport += Fail;
++        Assert.Equal("disk full", Assert.Throws<IOException>(() => form.Save()).Message);
++        Assert.Throws<IOException>(() => form.SaveTo(Path.Combine(folder, "other.rtf"), DocumentFormat.Rtf, saveAs: true));
++        editor.BeforeExport -= Fail;
++        Assert.Equal("old", OnDisk(path));
++        Assert.True(editor.Modified);
++        Assert.Equal((path, DocumentFormat.OpenXml), (options.CurrentFileName, options.CurrentFormat));
++        Assert.Equal([path], Directory.GetFiles(folder)); // nothing left behind
++
++        // The button and Ctrl+S: the old file is still there while the new one is written.
++        long during = 0;
++        void Look(object? sender, EventArgs e) => during = new FileInfo(path).Length;
++        editor.BeforeExport += Look;
++        editor.CreateCommand(RichEditCommandId.FileSave).Execute();
++        editor.BeforeExport -= Look;
++        Assert.True(during > 0);
++        Assert.False(editor.Modified);
++        Assert.Equal("old newer", OnDisk(path));
++
++        // Save As starts the revision again, as the editor does.
++        for (var i = 0; i < 3; i++) form.Save();
++        var revision = editor.Document.DocumentProperties.Revision;
++        using var picture = new Bitmap(20, 20);
++        editor.Document.Images.Append(picture);
++        form.SaveTo(Path.Combine(folder, "again.docx"), DocumentFormat.OpenXml, saveAs: true);
++        Assert.True(editor.Document.DocumentProperties.Revision < revision, $"{revision}, {editor.Document.DocumentProperties.Revision}");
++        Assert.Equal("again.docx - Woord", form.Text);
++
++        // Every format in the Save As dialog takes a stream, and knows nothing of the temporary file.
++        var exporters = editor.GetService<IDocumentExportManagerService>().GetExporters();
++        Assert.True(exporters.Count > 10);
++        foreach (var (exporter, i) in exporters.Select((e, i) => (e, i)))
++        {
++            var file = Path.Combine(folder, $"as{i}.{exporter.Filter.Extensions[0]}");
++            form.SaveTo(file, exporter.Format, saveAs: true);
++            Assert.True(new FileInfo(file).Length > 0, file);
++            Assert.Equal(file, options.CurrentFileName);
++            if (exporter.Format == DocumentFormat.Html) Assert.True(Directory.Exists(Path.ChangeExtension(file, null) + "_files"), "the pictures of " + file);
++            if (exporter.Format == DocumentFormat.Html || exporter.Format == DocumentFormat.Mht) Assert.DoesNotContain("~", File.ReadAllText(file));
++        }
++        Assert.DoesNotContain(Directory.GetFileSystemEntries(folder, "*", SearchOption.AllDirectories), f => Path.GetFileName(f).StartsWith('~'));
++    }
++
++    static string OnDisk(string path)
++    {
++        using var server = new RichEditDocumentServer();
++        server.LoadDocument(path);
++        return server.Text.Trim();
++    }
++}
+diff --git a/Woord.Tests/SheetFormTests.cs b/Woord.Tests/SheetFormTests.cs
+index e9f034b..7195493 100644
+--- a/Woord.Tests/SheetFormTests.cs
++++ b/Woord.Tests/SheetFormTests.cs
+@@ -1,5 +1,7 @@
+ using System.Windows.Forms;
++using DevExpress.Spreadsheet;
+ using DevExpress.XtraSpreadsheet;
++using DevExpress.XtraSpreadsheet.Internal;
+ using Woord.Sheets;
+ 
+ namespace Woord.Tests;
+@@ -37,16 +39,52 @@ public class SheetFormTests
+         Assert.False(sheet.Modified);
+         Assert.Equal("new", OnDisk(workbook));
+ 
++        // A save that fails halfway, as on a full disk: the control has opened the file by then.
++        void Fail(object? sender, EventArgs e) => throw new IOException("disk full");
++        sheet.Document.Worksheets[0]["A1"].Value = "newer";
++        sheet.BeforeExport += Fail;
++        Assert.Equal("disk full", Assert.Throws<IOException>(() => form.Save()).Message);
++        sheet.BeforeExport -= Fail;
++        Assert.Equal("new", OnDisk(workbook));
++        Assert.True(sheet.Modified);
++        Assert.Equal("a.xlsx* - Woord", form.Text);
++        Assert.Equal([workbook], Directory.GetFiles(folder)); // nothing left behind
++        Assert.True(form.Save());
++        Assert.Equal("newer", OnDisk(workbook));
++
+         // A PDF or CSV is a copy: the window goes on with the workbook.
++        var exporters = sheet.GetService<IDocumentExportManagerService>()!.GetExporters();
+         foreach (var copy in new[] { "copy.pdf", "copy.csv" })
+         {
+-            form.Save(() => { sheet.SaveDocument(Path.Combine(folder, copy)); return true; });
++            form.Save(() => (Path.Combine(folder, copy), exporters.Single(e => "copy." + e.Filter.Extensions[0] == copy).Format));
+             Assert.True(File.Exists(Path.Combine(folder, copy)));
+             Assert.Equal("a.xlsx - Woord", form.Text);
+             sheet.Document.Worksheets[0]["A1"].Value = "after " + copy;
+             Assert.True(form.Save());
+             Assert.Equal("after " + copy, OnDisk(workbook));
+         }
++
++        // Every format in the Save As dialog takes a stream, and the workbook has its real name in the meantime.
++        var during = "";
++        sheet.BeforeExport += (_, _) => during = sheet.Options.Save.CurrentFileName;
++        Assert.True(exporters.Count > 8);
++        foreach (var (exporter, i) in exporters.Select((e, i) => (e, i)))
++        {
++            if (exporter.Filter.Extensions[0].StartsWith("htm")) continue; // the dialog leaves it out
++            var file = Path.Combine(folder, $"as{i}.{exporter.Filter.Extensions[0]}");
++            var before = sheet.Options.Save.CurrentFileName;
++            Assert.True(form.Save(() => (file, exporter.Format)));
++            Assert.True(new FileInfo(file).Length > 0, file);
++            if (!file.EndsWith(".pdf")) Assert.Equal(file, during);
++            Assert.Equal(SheetForm.IsSheet(file) ? file : before, sheet.Options.Save.CurrentFileName);
++        }
++        Assert.DoesNotContain(Directory.GetFiles(folder), f => Path.GetFileName(f).StartsWith('~'));
++
++        // A template is never written over: it has a name, but no format to save in.
++        var template = Path.Combine(folder, "t.xltx");
++        sheet.SaveDocument(template, DocumentFormat.Xltx);
++        sheet.LoadDocument(template);
++        Assert.Equal(DocumentFormat.Undefined, sheet.Options.Save.CurrentFormat);
+     }
+ 
+     static string OnDisk(string path)
+diff --git a/Woord/Form1.cs b/Woord/Form1.cs
+index 454ac3c..d57eb05 100644
+--- a/Woord/Form1.cs
++++ b/Woord/Form1.cs
+@@ -1,9 +1,12 @@
+-﻿using DevExpress.Office.Services;
++﻿using System.Runtime.CompilerServices;
++using DevExpress.Office.Internal;
++using DevExpress.Office.Services;
+ using DevExpress.XtraBars;
+ using DevExpress.XtraBars.Ribbon;
+ using DevExpress.XtraEditors;
+ using DevExpress.XtraRichEdit;
+ using DevExpress.XtraRichEdit.Commands;
++using DevExpress.XtraRichEdit.Internal;
+ using DevExpress.XtraRichEdit.Services;
+ using DevExpress.XtraSpreadsheet.Services;
+ using Woord.Macros;
+@@ -58,9 +61,10 @@ namespace Woord
+ 
+         void InitializeRichEditControl()
+         {
+-            // The built-in Open command would load a PDF as garbage text, so every way to open a file goes through OpenFile.
++            // The built-in Open command would load a PDF as garbage text, so every way to open a file goes through OpenFile. The
++            // built-in Save empties the file before it writes, so every way to save goes through Save.
+             richEditControl.ReplaceService<IRichEditCommandFactoryService>(
+-                new CommandFactory(richEditControl, richEditControl.GetService<IRichEditCommandFactoryService>()!, ShowOpenDialog));
++                new CommandFactory(this, richEditControl.GetService<IRichEditCommandFactoryService>()!));
+             richEditControl.DocumentClosing += (_, e) => e.Cancel = !ConfirmClose();
+             richEditControl.DocumentLoaded += (_, _) => { chat?.Stop(); RefreshRecord(); ShowTitle(title); };
+             var save = richEditControl.Options.DocumentSaveOptions;
+@@ -212,7 +216,7 @@ namespace Woord
+             if (dialog.ShowDialog(this) != DialogResult.OK) return;
+             try
+             {
+-                richEditControl.ExportToPdf(dialog.FileName);
++                SafeFile.Write(dialog.FileName, richEditControl.ExportToPdf);
+                 siStatus.Caption = $"Saved {dialog.FileName}";
+             }
+             catch (Exception e)
+@@ -221,13 +225,54 @@ namespace Woord
+             }
+         }
+ 
++        /// <summary>False when the user cancelled, or when it went wrong and the user has been told.</summary>
++        bool SaveOrTell(bool ask = false)
++        {
++            try { return Save(ask); }
++            catch (Exception e)
++            {
++                XtraMessageBox.Show(this, $"The document could not be saved.\n\n{e.Message}", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Error);
++                return false;
++            }
++        }
++
++        /// <summary>Asks for a name when there is none yet, or when <paramref name="ask"/> says so (Save As), with the dialog of the editor.</summary>
++        internal bool Save(bool ask = false)
++        {
++            var options = richEditControl.Options.DocumentSaveOptions;
++            if (!ask && !string.IsNullOrEmpty(options.CurrentFileName) && options.CurrentFormat != DocumentFormat.Undefined)
++            {
++                SaveTo(options.CurrentFileName, options.CurrentFormat, saveAs: false);
++                return true;
++            }
++            using var dialog = new DocumentExportHelper(EditorLocks.ModelOf(((IRichEditControl)richEditControl).InnerControl));
++            if (dialog.InvokeExportDialog(this, richEditControl.GetService<IDocumentExportManagerService>()) is not { } target) return false;
++            SaveTo(target.FileName, target.Exporter.Format, saveAs: true);
++            return true;
++        }
++
++        /// <summary>What the editor does itself, except that the old file stays until the new one is whole.</summary>
++        internal void SaveTo(string path, DocumentFormat format, bool saveAs)
++        {
++            Cursor.Current = Cursors.WaitCursor;
++            SafeFile.Write(path, stream => SaveDocumentToStream(((IRichEditControl)richEditControl).InnerControl, stream, new(format, path, null), saveAs));
++            var options = richEditControl.Options.DocumentSaveOptions;
++            (options.CurrentFileName, options.CurrentFormat) = (path, format);
++            richEditControl.Modified = false;
++        }
++
++        // Internal to DevExpress, so check it at the next upgrade. The public ones do not know the path (the pictures of HTML need
++        // it) or that it is a Save As (which starts the revision and the creation date again).
++        [UnsafeAccessor(UnsafeAccessorKind.Method)]
++        static extern void SaveDocumentToStream(InnerRichEditDocumentServer server, Stream stream, ExportParameters<DocumentFormat, bool> parameters, bool isSaveAs);
++
+         /// <summary>Offers to save unsaved work. False means: keep the document open.</summary>
+         bool ConfirmClose()
+         {
+             chat?.Stop(); // or it could go on changing the document behind the question
+             if (!richEditControl.Modified) return true;
+             var answer = XtraMessageBox.Show(this, "Do you want to save your changes?", "Woord", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+-            return answer == DialogResult.No || answer == DialogResult.Yes && richEditControl.SaveDocument();
++            return answer == DialogResult.No || answer == DialogResult.Yes && SaveOrTell();
+         }
+ 
+         protected override void OnFormClosing(FormClosingEventArgs e)
+@@ -239,15 +284,28 @@ namespace Woord
+             if (!e.Cancel) busy?.Cancel();
+         }
+ 
+-        sealed class CommandFactory(IRichEditControl control, IRichEditCommandFactoryService inner, Action open) : IRichEditCommandFactoryService
++        sealed class CommandFactory(Form1 form, IRichEditCommandFactoryService inner) : IRichEditCommandFactoryService
+         {
+             public RichEditCommand CreateCommand(RichEditCommandId id) =>
+-                id == RichEditCommandId.FileOpen ? new OpenCommand(control, open) : inner.CreateCommand(id);
++                id == RichEditCommandId.FileOpen ? new OpenCommand(form)
++                : id == RichEditCommandId.FileSave ? new SaveCommand(form)
++                : id == RichEditCommandId.FileSaveAs ? new SaveAsCommand(form)
++                : inner.CreateCommand(id);
++        }
++
++        sealed class OpenCommand(Form1 form) : LoadDocumentCommand(form.richEditControl)
++        {
++            protected override void ExecuteCore() => form.ShowOpenDialog();
++        }
++
++        sealed class SaveCommand(Form1 form) : SaveDocumentCommand(form.richEditControl)
++        {
++            protected override void ExecuteCore() => form.SaveOrTell();
+         }
+ 
+-        sealed class OpenCommand(IRichEditControl control, Action open) : LoadDocumentCommand(control)
++        sealed class SaveAsCommand(Form1 form) : SaveDocumentAsCommand(form.richEditControl)
+         {
+-            protected override void ExecuteCore() => open();
++            protected override void ExecuteCore() => form.SaveOrTell(ask: true);
+         }
+     }
+ }
+diff --git a/Woord/Macros/EditorLocks.cs b/Woord/Macros/EditorLocks.cs
+index f2694cf..37c8301 100644
+--- a/Woord/Macros/EditorLocks.cs
++++ b/Woord/Macros/EditorLocks.cs
+@@ -43,5 +43,5 @@ sealed class EditorLocks
+ 
+     // Internal to DevExpress, so check it at the next upgrade: the tests in MacroTests fail when it is gone.
+     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_DocumentModel")]
+-    static extern DocumentModel ModelOf(InnerRichEditDocumentServer server);
++    internal static extern DocumentModel ModelOf(InnerRichEditDocumentServer server);
+ }
+diff --git a/Woord/MailMerge/MergeOutput.cs b/Woord/MailMerge/MergeOutput.cs
+index bf7a52d..00e1258 100644
+--- a/Woord/MailMerge/MergeOutput.cs
++++ b/Woord/MailMerge/MergeOutput.cs
+@@ -69,23 +69,14 @@ public static partial class MergeOutput
+         }
+     }
+ 
+-    /// <summary>Writes beside the target first: the export cannot be interrupted, but a cancelled one leaves nothing behind.</summary>
+-    internal static void Save(RichEditDocumentServer document, string path, bool overwrite, CancellationToken cancellation)
+-    {
+-        var temporary = Path.Combine(Path.GetDirectoryName(path)!, $"~{Guid.NewGuid():n}"[..9] + ".tmp"); // short: a long name for the target may only just fit
+-        try
++    /// <summary>The export cannot be interrupted, but a cancelled one leaves nothing behind.</summary>
++    internal static void Save(RichEditDocumentServer document, string path, bool overwrite, CancellationToken cancellation) =>
++        SafeFile.Write(path, stream =>
+         {
+-            if (Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase)) document.ExportToPdf(temporary);
+-            else document.SaveDocument(temporary, DocumentFormat.OpenXml);
++            if (Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase)) document.ExportToPdf(stream);
++            else document.SaveDocument(stream, DocumentFormat.OpenXml);
+             cancellation.ThrowIfCancellationRequested();
+-            File.Move(temporary, path, overwrite);
+-        }
+-        finally
+-        {
+-            try { File.Delete(temporary); }
+-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // must not hide what really went wrong
+-        }
+-    }
++        }, overwrite);
+ 
+     /// <summary>Fills {Column} in the pattern. The values are data, so nothing in them can lead out of the folder.</summary>
+     internal static string FileName(string pattern, DataRow row, int index)
+diff --git a/Woord/SafeFile.cs b/Woord/SafeFile.cs
+new file mode 100644
+index 0000000..def597b
+--- /dev/null
++++ b/Woord/SafeFile.cs
+@@ -0,0 +1,70 @@
++namespace Woord;
++
++/// <summary>
++/// Writes a file so that the old one stays until the new one is whole. The controls of DevExpress empty the file first and then
++/// write, so a full disk or a lost connection would cost the user both.
++/// </summary>
++public static class SafeFile
++{
++    /// <summary>The stream is not a FileStream: DevExpress would take the temporary name for the title of a PDF.</summary>
++    public static void Write(string path, Action<Stream> write, bool overwrite = true)
++    {
++        path = Path.GetFullPath(path);
++        if (new FileInfo(path).LinkTarget != null) path = File.ResolveLinkTarget(path, returnFinalTarget: true)!.FullName; // or the link would become a file
++        var exists = File.Exists(path);
++        if (exists && !overwrite) throw new IOException($"{path} already exists.");
++        if (exists && File.GetAttributes(path).HasFlag(FileAttributes.ReadOnly)) throw new UnauthorizedAccessException($"{path} is read-only.");
++
++        var folder = Path.GetDirectoryName(path)!;
++        FileStream file;
++        try { file = Create(folder); }
++        catch (UnauthorizedAccessException) when (exists) { file = Create(Path.GetTempPath()); } // the file itself may still allow it
++        catch (UnauthorizedAccessException e) { throw new UnauthorizedAccessException($"Woord is not allowed to write in {folder}.", e); }
++
++        var keep = false;
++        try
++        {
++            using (file)
++            {
++                var stream = new BufferedStream(file);
++                write(stream);
++                stream.Flush();
++                file.Flush(flushToDisk: true);
++            }
++            if (!exists) File.Move(file.Name, path, overwrite);
++            else
++                try { File.Replace(file.Name, path, null, ignoreMetadataErrors: true); } // keeps the permissions and the creation time
++                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { CopyInto(path, file.Name, out keep); }
++        }
++        catch (Exception e) when (keep)
++        {
++            throw new IOException($"{e.Message}\n\n{path} may be damaged now. What you saved is in {file.Name}.", e);
++        }
++        finally
++        {
++            if (!keep)
++                try { File.Delete(file.Name); }
++                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // must not hide what really went wrong
++        }
++    }
++
++    /// <summary>A short name: a long one for the target may only just fit.</summary>
++    static FileStream Create(string folder) =>
++        new(Path.Combine(folder, $"~{Guid.NewGuid():n}"[..9] + ".tmp"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
++
++    /// <summary>
++    /// For a file that cannot be replaced, because someone has it open or the folder does not allow it. It is opened without emptying
++    /// it, so a refusal changes nothing. From then on the temporary file is the only whole one, until the end.
++    /// </summary>
++    static void CopyInto(string path, string temporary, out bool keep)
++    {
++        keep = !File.Exists(path); // a replace that breaks off can leave nothing in its place
++        using var from = File.OpenRead(temporary);
++        using var to = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
++        keep = true;
++        from.CopyTo(to);
++        to.SetLength(from.Length);
++        to.Flush(flushToDisk: true);
++        keep = false;
++    }
++}
+diff --git a/Woord/Sheets/SheetForm.cs b/Woord/Sheets/SheetForm.cs
+index 3f1192d..2738c6d 100644
+--- a/Woord/Sheets/SheetForm.cs
++++ b/Woord/Sheets/SheetForm.cs
+@@ -6,8 +6,10 @@ using DevExpress.XtraBars.Ribbon;
+ using DevExpress.XtraEditors;
+ using DevExpress.XtraSpreadsheet;
+ using DevExpress.XtraSpreadsheet.Commands;
++using DevExpress.XtraSpreadsheet.Internal;
+ using DevExpress.XtraSpreadsheet.Services;
+ using Woord.Ai;
++using DocumentFormat = DevExpress.Spreadsheet.DocumentFormat;
+ 
+ namespace Woord.Sheets;
+ 
+@@ -101,7 +103,13 @@ public sealed class SheetForm : RibbonForm
+     {
+         if (!sheet.Modified) return true;
+         var answer = XtraMessageBox.Show(this, "Do you want to save your changes?", "Woord", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+-        try { return answer == DialogResult.No || answer == DialogResult.Yes && Save(); }
++        return answer == DialogResult.No || answer == DialogResult.Yes && SaveOrTell();
++    }
++
++    /// <summary>UnhandledException only sees what comes in through the sheet itself, not a click in the ribbon.</summary>
++    bool SaveOrTell(Func<(string, DocumentFormat)?>? ask = null)
++    {
++        try { return Save(ask); }
+         catch (Exception e)
+         {
+             Tell($"The file could not be saved.\n\n{e.Message}");
+@@ -110,26 +118,41 @@ public sealed class SheetForm : RibbonForm
+     }
+ 
+     /// <summary>
+-    /// A PDF, CSV or text file holds only part of the workbook. The control would go on with that file and call the workbook
+-    /// saved; here it is a copy, and the workbook stays what it was.
++    /// What the control does itself, except for two things. The old file stays until the new one is whole. And a PDF, CSV or text
++    /// file, which holds only part of the workbook, is a copy: the control would go on with that file and call the workbook saved.
+     /// </summary>
+-    internal bool Save(Func<bool>? saveAs = null)
++    internal bool Save(Func<(string Path, DocumentFormat Format)?>? ask = null)
+     {
+         if (!FinishTyping()) return false;
+         var options = sheet.Options.Save;
+-        var (name, format) = (options.CurrentFileName, options.CurrentFormat);
+-        if (!(saveAs?.Invoke() ?? sheet.SaveDocument(this))) return false;
+-        if (IsSheet(options.CurrentFileName)) sheet.Modified = false;
+-        else
++        var current = (options.CurrentFileName, options.CurrentFormat);
++        if (string.IsNullOrEmpty(options.CurrentFileName) || options.CurrentFormat == DocumentFormat.Undefined) ask ??= AskWhere; // new, or from a template
++        if ((ask == null ? current : ask()) is not var (path, format)) return false;
++        var workbook = false;
++        try
+         {
+-            var copy = Path.GetFileName(options.CurrentFileName);
+-            (options.CurrentFileName, options.CurrentFormat) = (name, format);
+-            if (sheet.Modified) XtraMessageBox.Show(this, $"{copy} is a copy. The changes in the workbook itself have not been saved yet.", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Information);
++            Cursor.Current = Cursors.WaitCursor;
++            // Before the export, because a workbook can have its own name in it: CELL("filename"), a page header, links to other files.
++            (options.CurrentFileName, options.CurrentFormat) = (path, format);
++            SafeFile.Write(path, stream => sheet.SaveDocument(stream, format));
++            if (workbook = IsSheet(path)) sheet.Modified = false;
+         }
+-        ShowTitle();
++        finally
++        {
++            if (!workbook) (options.CurrentFileName, options.CurrentFormat) = current;
++            ShowTitle();
++        }
++        if (!workbook && sheet.Modified) XtraMessageBox.Show(this, $"{Path.GetFileName(path)} is a copy. The changes in the workbook itself have not been saved yet.", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Information);
+         return !sheet.Modified;
+     }
+ 
++    /// <summary>The Save As dialog of the control. Null when the user cancelled.</summary>
++    (string, DocumentFormat)? AskWhere()
++    {
++        using var dialog = new DocumentExportHelper(((ISpreadsheetControl)sheet).InnerControl.DocumentModel);
++        return dialog.InvokeExportDialog(this, sheet.GetService<IDocumentExportManagerService>()) is { } target ? (target.FileName, target.Exporter.Format) : null;
++    }
++
+     /// <summary>What is still being typed counts too. False when it is a formula with a mistake in it.</summary>
+     bool FinishTyping()
+     {
+@@ -165,14 +188,14 @@ public sealed class SheetForm : RibbonForm
+ 
+     sealed class SaveCommand(SheetForm form) : SaveDocumentCommand(form.sheet)
+     {
+-        protected override void ExecuteCore() => form.Save();
++        protected override void ExecuteCore() => form.SaveOrTell();
+     }
+ 
+     sealed class SaveAsCommand(SheetForm form) : SaveDocumentAsCommand(form.sheet)
+     {
+         protected override bool ExecuteCore(ICommandUIState state)
+         {
+-            form.Save(() => base.ExecuteCore(state));
++            form.SaveOrTell(form.AskWhere);
+             return false; // true would mark the workbook as saved, also when it was a copy
+         }
+     }

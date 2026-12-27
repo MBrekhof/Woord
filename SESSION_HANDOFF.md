@@ -1,6 +1,6 @@
 # Session handoff, 2026-12-27
 
-Everything is on `master` and pushed; no card is in progress. All 374 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
+Everything is on `master` and pushed; no card is in progress. All 382 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
 are merged and hold nothing extra. `Woord/Properties/` (a ClickOnce publish profile of Visual Studio) is not in git, and not needed since INST-001.
 
 Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card that changes the app, `install.ps1` upgrades it; Woord has to be closed.
@@ -9,12 +9,13 @@ Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card 
 
 Martin approved these cards on 2026-12-27; the details are on the board. The order is a proposal of Claude, one card per session:
 
-1. **XLS-002**, a save that fails halfway may lose the workbook: find out whether it is true, and fix it.
-2. **APP-002**, autosave, so that a crash does not lose unsaved work.
-3. **APP-001**, an app icon (Claude draws a few, Martin chooses) and a splash screen, only when no other Woord is open.
-4. **DATA-001**, a Data tab with named connections; then **XLS-003**, an Excel sheet as source and a query result as workbook.
-5. **DATA-002**, the chat writes a query and the user runs it. Needs DATA-001.
-6. **AI-005**, AI edits as tracked changes.
+1. **APP-002**, autosave, so that a crash does not lose unsaved work. `SafeFile` (XLS-002) is there to write with.
+2. **APP-001**, an app icon (Claude draws a few, Martin chooses) and a splash screen, only when no other Woord is open.
+3. **DATA-001**, a Data tab with named connections; then **XLS-003**, an Excel sheet as source and a query result as workbook.
+4. **DATA-002**, the chat writes a query and the user runs it. Needs DATA-001.
+5. **AI-005**, AI edits as tracked changes.
+
+New, from XLS-002: **PDF-003**, Save As PDF in the Word window counts the document itself as saved. It has a question for Martin.
 
 IMG-002 can go anywhere in between:
 
@@ -41,6 +42,7 @@ IMG-002 can go anywhere in between:
 | CHART-002 | `ab7886a` | Three chat tools: a chart from the document, a chart from the merge data, changing a chart |
 | IMG-001 | `8f60fe5` | A window with the description, Make, Again, Insert; button Image Model on the AI page |
 | INST-001 | the commit "INST-001: Install and upgrade Woord with one script" | `install.ps1` instead of ClickOnce, chosen by Martin |
+| XLS-002 | the commit "XLS-002: A save that fails halfway keeps the old file" | `SafeFile`: both windows, Export to PDF and the mail merge write beside the file and swap |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.
@@ -68,7 +70,10 @@ message by mistake; the commit after it has the right text.
 - The dialogs were checked at a simulated 200%, not on a real screen above 100%.
 - The chat works with a real Claude key: Martin had it write a letter. Not tried: a real npm or web MCP server, or a workbook
   with macros.
-- Follow-ups on the board: PDF-002 (signature written through typed text), AI-003 (merge field in bold), MAIL-002, AI-002, XLS-002 (a save that fails halfway may lose the file, unverified).
+- Follow-ups on the board: PDF-002 (signature written through typed text), AI-003 (merge field in bold), MAIL-002, AI-002, APP-003 (the button
+  Reviewing Pane does nothing, unverified).
+- The safe save was not tried on a network share, a USB stick, OneDrive or a disk that is really full. About ten lines changed after its last
+  review; see `docs/reviews/2026-12-27-xls-002/round-2-implementation-decisions.md`.
 
 ## Good to know
 
@@ -76,6 +81,9 @@ message by mistake; the commit after it has the right text.
   document without a word. `Form1` does it; a new way to start Woord has to do it too.
 - Charts: a change to an existing chart is not in Undo and does not set `Modified`. `Edit` in `DocumentTools.Charts.cs` changes a copy and
   swaps it in; use that for every new kind of change.
+- Saving: DevExpress empties a file before it writes it. Never call `SaveDocument(path)` or `ExportToPdf(path)` of a control on a file of the
+  user; go through `Form1.Save`, `SheetForm.Save` or `SafeFile.Write`. `Save` throws, `SaveOrTell` shows the message.
+- `McpTests` measures time; next to the other parts of the tests it can fail on its limit of 4 seconds. Run it alone.
 - `%APPDATA%\Woord\settings.json` holds real keys of Martin (Claude and Google): never print it, overwrite it or test against it.
 - DevExpress: `InsertDocumentContent` replaces the theme of the document, outside Undo. `Section.Page` gives the paper upright, also for a landscape
   page, and equal columns come back as if there were no margins: use `DocumentTools.TextSize`.
@@ -86,7 +94,7 @@ message by mistake; the commit after it has the right text.
 - `Woord.Tests.exe --resave <from> <to>` opens and saves a file with the real `Form1`, in a process of its own.
 - The tests can run in three parts at the same time after one build (`dotnet test --no-build --filter`): Chart, Macro, the rest.
   That takes half a minute. Use `FullyQualifiedName~`; `Name~` finds nothing.
-- `docs/design.md` has the decisions (D1 to D12) as built.
+- `docs/design.md` has the decisions (D1 to D13) as built.
 - `Woord.exe <file>` opens a document or a workbook, `Woord.exe /sheet` an empty workbook.
 - The AI client can be registered once per process, so a test process can have only one `Form1` or `SheetForm`.
 - `EditorLocks` reads an internal member of DevExpress to repair the editor after a macro that breaks off; the tests

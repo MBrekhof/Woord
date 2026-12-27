@@ -69,23 +69,14 @@ public static partial class MergeOutput
         }
     }
 
-    /// <summary>Writes beside the target first: the export cannot be interrupted, but a cancelled one leaves nothing behind.</summary>
-    internal static void Save(RichEditDocumentServer document, string path, bool overwrite, CancellationToken cancellation)
-    {
-        var temporary = Path.Combine(Path.GetDirectoryName(path)!, $"~{Guid.NewGuid():n}"[..9] + ".tmp"); // short: a long name for the target may only just fit
-        try
+    /// <summary>The export cannot be interrupted, but a cancelled one leaves nothing behind.</summary>
+    internal static void Save(RichEditDocumentServer document, string path, bool overwrite, CancellationToken cancellation) =>
+        SafeFile.Write(path, stream =>
         {
-            if (Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase)) document.ExportToPdf(temporary);
-            else document.SaveDocument(temporary, DocumentFormat.OpenXml);
+            if (Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase)) document.ExportToPdf(stream);
+            else document.SaveDocument(stream, DocumentFormat.OpenXml);
             cancellation.ThrowIfCancellationRequested();
-            File.Move(temporary, path, overwrite);
-        }
-        finally
-        {
-            try { File.Delete(temporary); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // must not hide what really went wrong
-        }
-    }
+        }, overwrite);
 
     /// <summary>Fills {Column} in the pattern. The values are data, so nothing in them can lead out of the folder.</summary>
     internal static string FileName(string pattern, DataRow row, int index)

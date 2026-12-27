@@ -43,5 +43,5 @@ sealed class EditorLocks
 
     // Internal to DevExpress, so check it at the next upgrade: the tests in MacroTests fail when it is gone.
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_DocumentModel")]
-    static extern DocumentModel ModelOf(InnerRichEditDocumentServer server);
+    internal static extern DocumentModel ModelOf(InnerRichEditDocumentServer server);
 }

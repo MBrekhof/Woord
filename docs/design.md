@@ -139,4 +139,16 @@ the document. An image model of its own (`ImageProfile` in the settings), becaus
   into the document: by way of a document of its own, DevExpress would replace the theme of this one, outside Undo.
 - *Models.* LLMTornado 3.8.87 cannot use `gemini-nano-banana-3` yet, and sends an empty request to other providers than these three.
 
+**D13. Saving.** Both controls of DevExpress empty the file and then write into it, so a full disk or a lost connection would cost the user
+the old file as well. `SafeFile.Write` writes beside the file and swaps the two once the new one is whole and on the disk. Save, Save As,
+Export to PDF and the output of the mail merge go through it.
+
+- *When swapping is refused* (someone has the file open, or the folder takes no new files) the finished file is copied into the old one.
+  If that breaks off halfway, the message says where the whole one is.
+- *A stream, not a temporary name.* A workbook can have its own name in it, HTML has a folder with pictures named after it, and
+  DevExpress takes the name of a `FileStream` for the title of a PDF.
+- *The dialog* is still the one of the control, called through `DocumentExportHelper`. The Word window needs the internal
+  `SaveDocumentToStream`; the public ones know neither the path nor that it is a Save As.
+- *Not covered.* A macro that calls `Editor.SaveDocument` itself, exports from Print Preview, and the pictures beside an HTML file.
+
 Order: D6/D7 PDF, D5 mail merge, D1/D2 AI, D3 chat, D4 MCP, D8 Excel.

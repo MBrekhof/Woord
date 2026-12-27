@@ -6,8 +6,10 @@ using DevExpress.XtraBars.Ribbon;
 using DevExpress.XtraEditors;
 using DevExpress.XtraSpreadsheet;
 using DevExpress.XtraSpreadsheet.Commands;
+using DevExpress.XtraSpreadsheet.Internal;
 using DevExpress.XtraSpreadsheet.Services;
 using Woord.Ai;
+using DocumentFormat = DevExpress.Spreadsheet.DocumentFormat;
 
 namespace Woord.Sheets;
 
@@ -54,7 +56,6 @@ public sealed class SheetForm : RibbonForm
         sheet.UnhandledException += (_, e) => { e.Handled = true; Tell(e.Exception.Message); };
         sheet.DocumentLoaded += (_, _) => ShowTitle();
         sheet.EmptyDocumentCreated += (_, _) => ShowTitle();
-        sheet.DocumentSaved += (_, _) => ShowTitle();
         sheet.ModifiedChanged += (_, _) => ShowTitle();
         ShowTitle();
         if (path != null) Shown += (_, _) => Open(path);
@@ -101,7 +102,13 @@ public sealed class SheetForm : RibbonForm
     {
         if (!sheet.Modified) return true;
         var answer = XtraMessageBox.Show(this, "Do you want to save your changes?", "Woord", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
-        try { return answer == DialogResult.No || answer == DialogResult.Yes && Save(); }
+        return answer == DialogResult.No || answer == DialogResult.Yes && SaveOrTell();
+    }
+
+    /// <summary>UnhandledException only sees what comes in through the sheet itself, not a click in the ribbon.</summary>
+    bool SaveOrTell(Func<(string, DocumentFormat)?>? ask = null)
+    {
+        try { return Save(ask); }
         catch (Exception e)
         {
             Tell($"The file could not be saved.\n\n{e.Message}");
@@ -110,24 +117,40 @@ public sealed class SheetForm : RibbonForm
     }
 
     /// <summary>
-    /// A PDF, CSV or text file holds only part of the workbook. The control would go on with that file and call the workbook
-    /// saved; here it is a copy, and the workbook stays what it was.
+    /// What the control does itself, except for two things. The old file stays until the new one is whole. And a PDF, CSV or text
+    /// file, which holds only part of the workbook, is a copy: the control would go on with that file and call the workbook saved.
     /// </summary>
-    internal bool Save(Func<bool>? saveAs = null)
+    internal bool Save(Func<(string Path, DocumentFormat Format)?>? ask = null)
     {
         if (!FinishTyping()) return false;
         var options = sheet.Options.Save;
-        var (name, format) = (options.CurrentFileName, options.CurrentFormat);
-        if (!(saveAs?.Invoke() ?? sheet.SaveDocument(this))) return false;
-        if (IsSheet(options.CurrentFileName)) sheet.Modified = false;
-        else
+        var current = (options.CurrentFileName, options.CurrentFormat);
+        if (string.IsNullOrEmpty(options.CurrentFileName) || options.CurrentFormat == DocumentFormat.Undefined) ask ??= AskWhere; // new, or from a template
+        if ((ask == null ? current : ask()) is not var (path, format)) return false;
+        var workbook = false;
+        try
         {
-            var copy = Path.GetFileName(options.CurrentFileName);
-            (options.CurrentFileName, options.CurrentFormat) = (name, format);
-            if (sheet.Modified) XtraMessageBox.Show(this, $"{copy} is a copy. The changes in the workbook itself have not been saved yet.", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Cursor.Current = Cursors.WaitCursor;
+            // Before the export, because a workbook can have its own name in it: CELL("filename"), a page header, links to other files.
+            (options.CurrentFileName, options.CurrentFormat) = (path, format);
+            SafeFile.Write(path, stream => sheet.SaveDocument(stream, format));
+            if (workbook = IsSheet(path)) sheet.Modified = false;
         }
-        ShowTitle();
+        finally
+        {
+            Cursor.Current = Cursors.Default;
+            if (!workbook) (options.CurrentFileName, options.CurrentFormat) = current;
+            ShowTitle();
+        }
+        if (!workbook && sheet.Modified) XtraMessageBox.Show(this, $"{Path.GetFileName(path)} is a copy. The changes in the workbook itself have not been saved yet.", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Information);
         return !sheet.Modified;
+    }
+
+    /// <summary>The Save As dialog of the control. Null when the user cancelled.</summary>
+    (string, DocumentFormat)? AskWhere()
+    {
+        using var dialog = new DocumentExportHelper(((ISpreadsheetControl)sheet).InnerControl.DocumentModel);
+        return dialog.InvokeExportDialog(this, sheet.GetService<IDocumentExportManagerService>()) is { } target ? (target.FileName, target.Exporter.Format) : null;
     }
 
     /// <summary>What is still being typed counts too. False when it is a formula with a mistake in it.</summary>
@@ -165,14 +188,14 @@ public sealed class SheetForm : RibbonForm
 
     sealed class SaveCommand(SheetForm form) : SaveDocumentCommand(form.sheet)
     {
-        protected override void ExecuteCore() => form.Save();
+        protected override void ExecuteCore() => form.SaveOrTell();
     }
 
     sealed class SaveAsCommand(SheetForm form) : SaveDocumentAsCommand(form.sheet)
     {
         protected override bool ExecuteCore(ICommandUIState state)
         {
-            form.Save(() => base.ExecuteCore(state));
+            form.SaveOrTell(form.AskWhere);
             return false; // true would mark the workbook as saved, also when it was a copy
         }
     }
