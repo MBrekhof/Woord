@@ -1,6 +1,6 @@
-# Session handoff, 2026-12-27
+# Session handoff, 2026-12-28
 
-Everything is on `master` and pushed; no card is in progress. All 382 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
+Everything is on `master` and pushed; no card is in progress. All 388 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
 are merged and hold nothing extra. `Woord/Properties/` (a ClickOnce publish profile of Visual Studio) is not in git, and not needed since INST-001.
 
 Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card that changes the app, `install.ps1` upgrades it; Woord has to be closed.
@@ -9,11 +9,10 @@ Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card 
 
 Martin approved these cards on 2026-12-27; the details are on the board. The order is a proposal of Claude, one card per session:
 
-1. **APP-002**, autosave, so that a crash does not lose unsaved work. `SafeFile` (XLS-002) is there to write with.
-2. **APP-001**, an app icon (Claude draws a few, Martin chooses) and a splash screen, only when no other Woord is open.
-3. **DATA-001**, a Data tab with named connections; then **XLS-003**, an Excel sheet as source and a query result as workbook.
-4. **DATA-002**, the chat writes a query and the user runs it. Needs DATA-001.
-5. **AI-005**, AI edits as tracked changes.
+1. **APP-001**, an app icon (Claude draws a few, Martin chooses) and a splash screen, only when no other Woord is open.
+2. **DATA-001**, a Data tab with named connections; then **XLS-003**, an Excel sheet as source and a query result as workbook.
+3. **DATA-002**, the chat writes a query and the user runs it. Needs DATA-001.
+4. **AI-005**, AI edits as tracked changes.
 
 New, from XLS-002: **PDF-003**, Save As PDF in the Word window counts the document itself as saved. Martin decided: a PDF becomes a copy, as in the Excel window. **DOC-003**, screenshots of a chart and of images in the README, asked by Martin.
 
@@ -43,6 +42,7 @@ IMG-002 can go anywhere in between:
 | IMG-001 | `8f60fe5` | A window with the description, Make, Again, Insert; button Image Model on the AI page |
 | INST-001 | the commit "INST-001: Install and upgrade Woord with one script" | `install.ps1` instead of ClickOnce, chosen by Martin |
 | XLS-002 | the commit "XLS-002: A save that fails halfway keeps the old file" | `SafeFile`: both windows, Export to PDF and the mail merge write beside the file and swap |
+| APP-002 | the commit "APP-002: Autosave" | Both windows keep a copy of unsaved work, renewed every minute, and offer it after a crash |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.
@@ -74,6 +74,9 @@ message by mistake; the commit after it has the right text.
   Reviewing Pane does nothing, unverified).
 - The safe save was not tried on a network share, a USB stick, OneDrive or a disk that is really full. About ten lines changed after its last
   review; see `docs/reviews/2026-12-27-xls-002/round-2-implementation-decisions.md`.
+- Autosave, decided by Claude and open for a veto: a copy every minute, without a setting; workbooks as well; the window stands still while a
+  large file is copied (0.3 s for 500 pages, up to 2 s for 50,000 rows). What changed after its last review is in
+  `docs/reviews/2026-12-27-app-002/round-2-implementation-decisions.md`.
 
 ## Good to know
 
@@ -83,6 +86,10 @@ message by mistake; the commit after it has the right text.
   swaps it in; use that for every new kind of change.
 - Saving: DevExpress empties a file before it writes it. Never call `SaveDocument(path)` or `ExportToPdf(path)` of a control on a file of the
   user; go through `Form1.Save`, `SheetForm.Save` or `SafeFile.Write`. `Save` throws, `SaveOrTell` shows the message.
+- Excel window: the control raises `DocumentLoaded` some time after `LoadDocument`, and right after it the workbook counts as saved. Set `Modified`
+  after that event, not after the call.
+- A test that shows a window needs `Application.Run` around it. With only `Application.DoEvents` an `await` goes on in another thread, and
+  DevExpress then crashes at random places. See `AutosaveTests.InWindow`.
 - `McpTests` measures time; next to the other parts of the tests it can fail on its limit of 4 seconds. Run it alone.
 - `%APPDATA%\Woord\settings.json` holds real keys of Martin (Claude and Google): never print it, overwrite it or test against it.
 - DevExpress: `InsertDocumentContent` replaces the theme of the document, outside Undo. `Section.Page` gives the paper upright, also for a landscape
@@ -94,7 +101,7 @@ message by mistake; the commit after it has the right text.
 - `Woord.Tests.exe --resave <from> <to>` opens and saves a file with the real `Form1`, in a process of its own.
 - The tests can run in three parts at the same time after one build (`dotnet test --no-build --filter`): Chart, Macro, the rest.
   That takes half a minute. Use `FullyQualifiedName~`; `Name~` finds nothing.
-- `docs/design.md` has the decisions (D1 to D13) as built.
+- `docs/design.md` has the decisions (D1 to D14) as built.
 - `Woord.exe <file>` opens a document or a workbook, `Woord.exe /sheet` an empty workbook.
 - The AI client can be registered once per process, so a test process can have only one `Form1` or `SheetForm`.
 - `EditorLocks` reads an internal member of DevExpress to repair the editor after a macro that breaks off; the tests

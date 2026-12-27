@@ -95,9 +95,8 @@ and `Print(...)`. DevExpress can only read and remove VBA macros, not run them.
 - *Replacing everything.* `Document.Text = ...`, loading a file and New throw the undo history away, and the document then counts
   as saved. Woord notices that the history is another object, marks the document as changed, and asks whether to keep the new
   text or go back.
-- *Recovery.* A loop without end freezes the window and cannot be stopped from outside. Before each run a copy of the document
-  goes to `%APPDATA%\Woord\Recovery`; it is held open during the run and removed after it. A copy that nobody holds open
-  belongs to a window that was killed: the next window offers it (`Woord.exe /recover <copy>` when it has a file of its own).
+- *Recovery.* A loop without end freezes the window and cannot be stopped from outside. So each run starts with a new copy of the
+  document, the same one that autosave keeps (D14), and that copy stays as it is until the macro is done.
 - *Editor.* Monaco in WebView2, with C# colours and the compile errors underlined; no IntelliSense. Chosen by Martin over a
   plain text box. Monaco comes along in `Woord/Macros/Monaco` (18 files of 0.58.0, 5 MB), so nothing is downloaded.
 - *Chat.* The tool `write_macro` checks what the model wrote and shows it in the macro window. It never saves or runs it: the
@@ -150,5 +149,17 @@ Export to PDF and the output of the mail merge go through it.
 - *The dialog* is still the one of the control, called through `DocumentExportHelper`. The Word window needs the internal
   `SaveDocumentToStream`; the public ones know neither the path nor that it is a Save As.
 - *Not covered.* A macro that calls `Editor.SaveDocument` itself, exports from Print Preview, and the pictures beside an HTML file.
+
+**D14. Autosave.** Every window keeps one copy of its unsaved work in `%APPDATA%\Woord\Recovery` and renews it every minute. The copy goes when the
+document is saved, or closed by a user who has answered the question about saving. It is not a history of versions.
+
+- *Whose copy.* The window holds the file open. A copy that nobody holds belongs to a window that was killed, and the next window that starts
+  asks about it. Its own kind opens there, everything else in another window (`Woord.exe /recover <copy>`).
+- *Without a trace.* A normal save raises the revision number of a document, and commits what is being typed in a cell. The copies are written one
+  level lower: the internal `SaveDocumentCore` in the Word window, `OpenXmlExporter` and `XlsmExporter` in the Excel window.
+- *When.* The Word window tells of every change. The Excel window does not (adding a sheet raises no event), so there a copy is made every
+  minute as long as the workbook is not saved. All of it runs on the UI thread, so after a slow copy the next one waits longer.
+- *A recovered document* has no file name, so Save asks for one: the original is not overwritten unseen. A copy that cannot be opened stays.
+- *Not covered.* The last minute, and what is being typed in a cell.
 
 Order: D6/D7 PDF, D5 mail merge, D1/D2 AI, D3 chat, D4 MCP, D8 Excel.

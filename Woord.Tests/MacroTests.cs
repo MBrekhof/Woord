@@ -254,7 +254,7 @@ public sealed class MacroFolderTests : IDisposable
     public void A_copy_is_offered_once_its_window_is_gone()
     {
         Assert.Empty(RecoveryCopy.Abandoned());
-        var copy = RecoveryCopy.Create([1, 2, 3], "Letter: \"one\"~x");
+        var copy = RecoveryCopy.Create([1, 2, 3], "Letter: \"one\"~x", ".docx");
         Assert.Empty(RecoveryCopy.Abandoned());
         copy.Dispose(); // the window was killed
         var path = Assert.Single(RecoveryCopy.Abandoned());
@@ -289,7 +289,7 @@ public sealed class MacroFolderTests : IDisposable
         {
             for (var i = 0; i < 100; i++)
             {
-                var copy = RecoveryCopy.Create([1, 2, 3], "Letter");
+                var copy = RecoveryCopy.Create([1, 2, 3], "Letter", ".xlsx");
                 Assert.Equal([1, 2, 3], copy.Read());
                 copy.Delete();
             }
@@ -336,6 +336,48 @@ public sealed class MacroFolderTests : IDisposable
         File.WriteAllBytes(System.IO.Path.Combine(RecoveryCopy.Folder, "b~2.part"), [1]);
         Assert.Empty(RecoveryCopy.Abandoned());
         Assert.Empty(Directory.GetFiles(RecoveryCopy.Folder));
+    }
+
+    [Fact]
+    public void Every_kind_of_copy_is_offered_and_other_files_stay()
+    {
+        Directory.CreateDirectory(RecoveryCopy.Folder);
+        var other = System.IO.Path.Combine(RecoveryCopy.Folder, "later version.lock");
+        File.WriteAllBytes(other, []);
+        foreach (var extension in new[] { ".docx", ".docm", ".xlsx", ".xlsm" }) RecoveryCopy.Create([1], "a", extension).Dispose();
+        var copies = RecoveryCopy.Abandoned().Select(p => RecoveryCopy.Claim(p)!).ToArray();
+        Assert.Equal([".docm", ".docx", ".xlsm", ".xlsx"], copies.Select(c => c.Extension).Order());
+        Assert.All(copies, c => Assert.Equal(c.Extension.StartsWith(".xls"), c.IsSheet));
+        foreach (var copy in copies) copy.Delete();
+        Assert.Equal([other], Directory.GetFiles(RecoveryCopy.Folder));
+        File.Delete(other);
+    }
+
+    /// <summary>One fits in this window, the others get one of their own. Cancel keeps that copy and the rest.</summary>
+    [Fact]
+    public void Each_copy_gets_its_own_answer()
+    {
+        RecoveryCopy[] Left(params string[] titles) => [.. titles.Select(t => RecoveryCopy.Create([1], t, t.StartsWith('s') ? ".xlsx" : ".docx"))];
+        static string Titles(IEnumerable<RecoveryCopy> copies) => string.Join(" ", copies.Select(c => c.Title));
+        (string Here, string Elsewhere) Answers(RecoveryCopy[] left, params DialogResult[] answers)
+        {
+            var (here, elsewhere) = Autosave.Choose(left, c => !c.IsSheet, (_, number) =>
+            {
+                Assert.Empty(RecoveryCopy.Abandoned()); // held, so another window does not ask the same
+                return answers[number - 1];
+            });
+            var result = (here?.Title ?? "", Titles(elsewhere));
+            here?.Delete();
+            foreach (var copy in elsewhere) copy.Delete();
+            return result;
+        }
+        Assert.Equal(("d1", "s1 d2"), Answers(Left("s1", "d1", "d2"), DialogResult.Yes, DialogResult.Yes, DialogResult.Yes));
+        Assert.Empty(Directory.GetFiles(RecoveryCopy.Folder));
+        Assert.Equal(("", ""), Answers(Left("d1", "s1"), DialogResult.No, DialogResult.No));
+        Assert.Empty(Directory.GetFiles(RecoveryCopy.Folder));
+        Assert.Equal(("d1", ""), Answers(Left("d1", "d2", "s1"), DialogResult.Yes, DialogResult.Cancel));
+        Assert.Equal(["d2", "s1"], RecoveryCopy.Abandoned().Select(p => System.IO.Path.GetFileName(p)[..2]).Order());
+        foreach (var path in RecoveryCopy.Abandoned()) File.Delete(path);
     }
 
     [Fact]

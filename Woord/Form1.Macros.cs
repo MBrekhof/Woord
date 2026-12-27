@@ -7,14 +7,13 @@ using Woord.Macros;
 
 namespace Woord
 {
-    /// <summary>The Macros page of the ribbon, running a macro on the document, and the copy that is left when a macro never ended.</summary>
+    /// <summary>The Macros page of the ribbon, and running a macro on the document.</summary>
     public partial class Form1
     {
         readonly RepositoryItemComboBox macroNames = new() { TextEditStyle = DevExpress.XtraEditors.Controls.TextEditStyles.DisableTextEditor, NullText = "Choose a macro" };
         BarEditItem macroChoice = null!;
         MacroForm? macroWindow;
         bool macroRunning;
-        RecoveryCopy? recovered; // what is open in this window, until it closes
 
         void InitializeMacros()
         {
@@ -33,7 +32,6 @@ namespace Woord
             }
             ribbonControl.Pages.Insert(ribbonControl.Pages.IndexOf(mailingsRibbonPage1) + 2, page); // after AI
             ShowMacros();
-            FormClosed += (_, _) => recovered?.Delete(); // the user has answered the question about saving it
         }
 
         void ShowMacros(string? select = null)
@@ -77,13 +75,14 @@ namespace Woord
         }
 
         /// <summary>Only ever called because the user pressed Run.</summary>
-        async Task RunMacro(string name, string code)
+        internal async Task RunMacro(string name, string code)
         {
             if (macroRunning) return;
             if (richEditControl.IsDisposed) { TellAboutMacro("An earlier macro closed the document. Close this window and start Woord again."); return; }
             if (busy != null) { TellAboutMacro($"{name} cannot run now: Woord is still busy with this document."); return; }
             using var running = busy = new CancellationTokenSource(); // before the first await, so that a second Run stops above
             macroRunning = true;
+            Autosave.Pause();
             if (macroWindow != null) macroWindow.Running = true;
             chat?.Stop();
             // Not Enabled = false, as RunBusy does: the commands of a disabled editor do nothing, and a macro may use them.
@@ -96,8 +95,8 @@ namespace Woord
             var options = richEditControl.Options.DocumentSaveOptions;
             var (file, format, newName, modified, unsavedTitle) = (options.CurrentFileName, options.CurrentFormat, options.DefaultFileName, richEditControl.Modified, title);
             var path = MacroFiles.PathOf(name);
-            RecoveryCopy? copy = null;
-            byte[] before = [];
+            Snapshot? before = null;
+            var password = richEditControl.Document.Encryption.Password;
             MacroResult? result = null;
             IReadOnlyList<MacroProblem> problems = [];
             string? failure = null;
@@ -107,8 +106,9 @@ namespace Woord
                 (var run, problems) = await Macro.Compile(code, path);
                 if (run != null)
                 {
-                    before = richEditControl.SaveDocument(DocumentFormat.OpenXml);
-                    copy = RecoveryCopy.Create(before, string.IsNullOrEmpty(file) ? title ?? "New document" : Path.GetFileNameWithoutExtension(file));
+                    // Also when nothing has changed: a macro that never ends can only be stopped by ending Woord.
+                    before = TakeSnapshot();
+                    Autosave.Keep(before);
                     siStatus.Caption = $"Running {name}...";
                     ribbonStatusBar.Refresh(); // a macro that does not await leaves no time to paint
                     result = await Macro.Run(run, path, richEditControl, records);
@@ -129,18 +129,28 @@ namespace Woord
                     busy = null;
                 }
             }
-            if (IsDisposed) { copy?.Dispose(); return; }
+            if (IsDisposed) { Autosave.Release(); return; }
             siStatus.Caption = "";
 
             if (failure != null) TellAboutMacro($"{name} was not run.\n\n{failure}");
             else if (result?.Problem is { } problem) problems = [problem];
             if (result?.Broken == true)
             {
-                copy!.Dispose(); // and stays: it is offered at the next start
+                Autosave.Release(); // the copy stays: it is offered at the next start
                 TellAboutMacro($"{name} left the editor in a state that Woord could not repair. Close this window without saving and start Woord again. It offers the document as it was before the macro.");
                 return;
             }
-            if (result?.Replaced == true)
+            try { if (result?.Replaced == true) KeepOrGoBack(); }
+            finally { Autosave.Resume(); }
+            if (failure != null) return;
+            if (problems.Count == 0 && string.IsNullOrWhiteSpace(result?.Output) && macroWindow is not { IsDisposed: false, Visible: true })
+            {
+                siStatus.Caption = $"{name} is done.{(result?.Replaced == true ? "" : " Undo takes it back.")}";
+                return;
+            }
+            OpenMacroWindow(window => { if (!window.Visible) window.Open(name); }).Report(name, code, result?.Output ?? "", problems);
+
+            void KeepOrGoBack()
             {
                 // The document counts as new now, but the user has not saved this text anywhere.
                 richEditControl.Modified = true;
@@ -149,20 +159,23 @@ namespace Woord
                 if (XtraMessageBox.Show(this, $"{name} replaced the whole document, so Undo cannot bring the old one back.\n\nKeep the new document?\nNo goes back to the document as it was before the macro.",
                     "Woord", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.No)
                 {
-                    richEditControl.LoadDocument(before, DocumentFormat.OpenXml);
+                    void GivePassword(object? sender, EncryptedFilePasswordRequestedEventArgs e) => (e.Password, e.Handled) = (password, true);
+                    var back = false;
+                    richEditControl.EncryptedFilePasswordRequested += GivePassword;
+                    try { back = LoadCopy(before!.Bytes, before.Extension); }
+                    catch (Exception e) when (e is InvalidDataException or IOException) { }
+                    finally { richEditControl.EncryptedFilePasswordRequested -= GivePassword; }
+                    if (!back)
+                    {
+                        Autosave.Release(); // the copy stays: it is offered at the next start
+                        TellAboutMacro("The document from before the macro could not be opened again. Close this window without saving and start Woord again. It offers that document.");
+                        return;
+                    }
                     (options.CurrentFileName, options.CurrentFormat, options.DefaultFileName) = (file, format, newName);
                     richEditControl.Modified = modified;
                     ShowTitle(unsavedTitle);
                 }
             }
-            copy?.Delete();
-            if (failure != null) return;
-            if (problems.Count == 0 && string.IsNullOrWhiteSpace(result?.Output) && macroWindow is not { IsDisposed: false, Visible: true })
-            {
-                siStatus.Caption = $"{name} is done.{(result?.Replaced == true ? "" : " Undo takes it back.")}";
-                return;
-            }
-            OpenMacroWindow(window => { if (!window.Visible) window.Open(name); }).Report(name, code, result?.Output ?? "", problems);
         }
 
         Task ProposeMacro(string name, string code, CancellationToken cancellation) => InvokeAsync(() =>
@@ -172,51 +185,6 @@ namespace Woord
         }, cancellation);
 
         void TellAboutMacro(string text) => XtraMessageBox.Show(this, text, "Woord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-
-        /// <summary>A window that was killed during a macro left a copy of its document.</summary>
-        void OfferRecovery(bool here)
-        {
-            string[] left;
-            try { left = RecoveryCopy.Abandoned(); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
-            // Held during the question, so that another window that starts now does not ask the same.
-            if (left.Select(RecoveryCopy.Claim).FirstOrDefault(c => c != null) is not { } copy) return;
-            switch (XtraMessageBox.Show(this, $"Woord was stopped while a macro was running. There is a copy of the document from just before it:\n\n{copy.Title}, {copy.Time:g}\n\nOpen it? No throws the copy away.",
-                "Woord", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question))
-            {
-                case DialogResult.Yes when here: OpenRecovered(copy); break;
-                case DialogResult.Yes:
-                    copy.Dispose();
-                    Program.OpenWindow(Program.Recover, copy.FileName);
-                    break;
-                case DialogResult.No: copy.Delete(); break;
-                default: copy.Dispose(); break; // asked again at the next start
-            }
-        }
-
-        void OpenRecovered(RecoveryCopy? copy)
-        {
-            if (copy == null)
-            {
-                TellAboutMacro("That copy is already open in another window, or it is gone.");
-                return;
-            }
-            try
-            {
-                richEditControl.LoadDocument(copy.Read(), DocumentFormat.OpenXml);
-                // No current file name, so Save asks for one: the user has to compare it with the original first.
-                var options = richEditControl.Options.DocumentSaveOptions;
-                (options.CurrentFileName, options.DefaultFileName) = ("", copy.Title + ".docx");
-                richEditControl.Modified = true;
-                ShowTitle(copy.Title + " (recovered)");
-                recovered = copy;
-            }
-            catch (Exception e)
-            {
-                copy.Dispose();
-                TellAboutMacro($"The copy could not be opened. It is still in {RecoveryCopy.Folder}\n\n{e.Message}");
-            }
-        }
 
         /// <summary>Swallows keys and the mouse while a macro runs. A dialog of the macro itself is another window, and gets them.</summary>
         sealed class InputBlock(params Form?[] windows) : IMessageFilter

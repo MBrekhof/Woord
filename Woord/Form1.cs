@@ -1,4 +1,5 @@
-﻿using System.Runtime.CompilerServices;
+﻿using System.IO.Compression;
+using System.Runtime.CompilerServices;
 using DevExpress.Office.Internal;
 using DevExpress.Office.Services;
 using DevExpress.XtraBars;
@@ -7,6 +8,7 @@ using DevExpress.XtraEditors;
 using DevExpress.XtraRichEdit;
 using DevExpress.XtraRichEdit.Commands;
 using DevExpress.XtraRichEdit.Internal;
+using DevExpress.XtraRichEdit.Model;
 using DevExpress.XtraRichEdit.Services;
 using DevExpress.XtraSpreadsheet.Services;
 using Woord.Macros;
@@ -24,6 +26,7 @@ namespace Woord
         AppSettings settings = AppSettings.Load();
         CancellationTokenSource? busy;
         string? title;
+        internal readonly Autosave Autosave;
 
         public Form1()
         {
@@ -34,6 +37,7 @@ namespace Woord
             InitializeMailMerge();
             InitializeAi();
             InitializeMacros();
+            Autosave = new(this, siStatus, () => richEditControl.Modified, TakeSnapshot, seesChanges: true);
             InitializeRichEditControl();
             ribbonControl.SelectedPage = homeRibbonPage1;
         }
@@ -70,7 +74,8 @@ namespace Woord
             var save = richEditControl.Options.DocumentSaveOptions;
             var newName = save.DefaultFileName;
             richEditControl.EmptyDocumentCreated += (_, _) => { chat?.Stop(); siStatus.Caption = ""; save.DefaultFileName = newName; ShowTitle(null); };
-            richEditControl.ModifiedChanged += (_, _) => ShowTitle(title);
+            richEditControl.ModifiedChanged += (_, _) => { ShowTitle(title); Autosave.Changed(); };
+            richEditControl.ContentChanged += (_, _) => Autosave.Changed();
             save.Changed += (_, e) => { if (e.Name == nameof(save.CurrentFileName)) ShowTitle(title); }; // Save As
             ShowTitle(null);
 
@@ -78,11 +83,66 @@ namespace Woord
             var args = Environment.GetCommandLineArgs();
             Shown += (_, _) =>
             {
-                if (args is [_, Program.Recover, var copy]) { OpenRecovered(RecoveryCopy.Claim(copy)); return; }
-                var file = args.Length > 1 && File.Exists(args[1]);
-                if (file) OpenFile(args[1]);
-                OfferRecovery(here: !file);
+                if (args is [_, Program.Recover, var copy]) OpenRecovered(RecoveryCopy.Claim(copy));
+                else
+                {
+                    var file = args.Length > 1 && File.Exists(args[1]);
+                    Autosave.Offer(this, file ? null : OpenRecovered, sheet: false); // first, because a PDF may ask for a password
+                    if (file) OpenFile(args[1]);
+                }
+                Autosave.Start();
             };
+        }
+
+        const string Recovered = " (recovered)";
+
+        /// <summary>The document as it is, for a copy. A normal save would count as a revision, and the format docx loses the VBA macros.</summary>
+        Snapshot TakeSnapshot()
+        {
+            var model = EditorLocks.ModelOf(((IRichEditControl)richEditControl).InnerControl);
+            var file = richEditControl.Options.DocumentSaveOptions.CurrentFileName;
+            var macros = !model.VbaProjectContent.IsEmpty;
+            using var stream = new MemoryStream();
+            SaveDocumentCore(null, model, stream, macros ? DocumentFormat.Docm : DocumentFormat.OpenXml, "");
+            return new(stream.ToArray(), string.IsNullOrEmpty(file) ? title?.Replace(Recovered, "") ?? "New document" : Path.GetFileNameWithoutExtension(file), macros ? ".docm" : ".docx");
+        }
+
+        static DocumentFormat FormatOf(string extension) => extension == ".docm" ? DocumentFormat.Docm : DocumentFormat.OpenXml;
+
+        /// <summary>
+        /// Opens what TakeSnapshot made. The editor does not say that it could not read a file, or that no password was given: it goes on
+        /// with an empty document. The copy would then be replaced by nothing.
+        /// </summary>
+        bool LoadCopy(byte[] bytes, string extension)
+        {
+            var locked = bytes is [0xD0, 0xCF, 0x11, 0xE0, ..]; // a document with a password is not a zip
+            if (!locked) using (new ZipArchive(new MemoryStream(bytes))) { } // throws when it is not whole
+            return richEditControl.LoadDocument(bytes, FormatOf(extension)) && (!locked || !string.IsNullOrEmpty(richEditControl.Document.Encryption.Password));
+        }
+
+        internal void OpenRecovered(RecoveryCopy? copy)
+        {
+            if (copy == null)
+            {
+                XtraMessageBox.Show(this, "That copy is already open in another window, or it is gone.", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            var problem = "It is damaged, or its password was not given.";
+            var opened = false;
+            try { opened = LoadCopy(copy.Read(), copy.Extension); }
+            catch (Exception e) { problem = e.Message; }
+            if (!opened)
+            {
+                copy.Dispose();
+                XtraMessageBox.Show(this, $"The copy of {copy.Title} could not be opened. It is still in {RecoveryCopy.Folder}\n\n{problem}", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            // No current file name, so Save asks for one: the user has to compare it with the original first.
+            var options = richEditControl.Options.DocumentSaveOptions;
+            (options.CurrentFileName, options.DefaultFileName) = ("", copy.Title + copy.Extension);
+            richEditControl.Modified = true;
+            ShowTitle(copy.Title + Recovered);
+            Autosave.Own(copy);
         }
 
         /// <summary>The title of a converted PDF is not its file name: the document has not been saved yet.</summary>
@@ -267,6 +327,10 @@ namespace Woord
         [UnsafeAccessor(UnsafeAccessorKind.Method)]
         static extern void SaveDocumentToStream(InnerRichEditDocumentServer server, Stream stream, ExportParameters<DocumentFormat, bool> parameters, bool isSaveAs);
 
+        // The same without the revision number and the date.
+        [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
+        static extern void SaveDocumentCore(InnerRichEditDocumentServer? type, DocumentModel model, Stream stream, DocumentFormat format, string targetUri);
+
         /// <summary>Offers to save unsaved work. False means: keep the document open.</summary>
         bool ConfirmClose()
         {
@@ -280,8 +344,8 @@ namespace Woord
         {
             if (macroRunning) e.Cancel = true; // it would go on with a window that is gone
             base.OnFormClosing(e);
-            if (e.Cancel) return;
-            e.Cancel = !ConfirmClose();
+            if (!e.Cancel) e.Cancel = !ConfirmClose();
+            Autosave.MayGo(!e.Cancel);
             if (!e.Cancel) busy?.Cancel();
         }
 

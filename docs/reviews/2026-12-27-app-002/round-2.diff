@@ -1,0 +1,1170 @@
+diff --git a/Woord.Tests/AutosaveTests.cs b/Woord.Tests/AutosaveTests.cs
+new file mode 100644
+index 0000000..3d2a949
+--- /dev/null
++++ b/Woord.Tests/AutosaveTests.cs
+@@ -0,0 +1,374 @@
++using System.Diagnostics;
++using System.IO.Compression;
++using System.Windows.Forms;
++using DevExpress.Spreadsheet;
++using DevExpress.XtraRichEdit;
++using DevExpress.XtraSpreadsheet;
++using Woord.Macros;
++using Woord.Sheets;
++using WordFormat = DevExpress.XtraRichEdit.DocumentFormat;
++
++namespace Woord.Tests;
++
++/// <summary>What is left of unsaved work after a crash. The windows run in a process of their own, because a process can have only one of each.</summary>
++public sealed class AutosaveTests : IDisposable
++{
++    readonly string folder = Directory.CreateTempSubdirectory("woord-autosave").FullName;
++
++    public void Dispose() => Directory.Delete(folder, recursive: true);
++
++    [Theory]
++    [InlineData("word")]
++    [InlineData("macro")]
++    [InlineData("sheet")]
++    public async Task A_window_keeps_a_copy_of_unsaved_work(string window)
++    {
++        using var other = Process.Start(new ProcessStartInfo(Path.ChangeExtension(typeof(AutosaveTests).Assembly.Location, ".exe"), ["--autosave", window, folder]) { RedirectStandardError = true })!;
++        var error = await other.StandardError.ReadToEndAsync();
++        await other.WaitForExitAsync();
++        Assert.True(other.ExitCode == 0, error);
++    }
++
++    /// <summary>What the test above starts.</summary>
++    internal static void InWindow(string window, string folder)
++    {
++        AppSettings.DefaultPath = Path.Combine(folder, "settings.json");
++        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
++        using var guard = new System.Windows.Forms.Timer { Interval = 300 };
++        guard.Tick += (_, _) =>
++        {
++            if (answering || Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.Modal) is not { } box) return;
++            Console.Error.WriteLine($"Nobody expected the question '{TextOf(box)}'\n{Environment.StackTrace}");
++            Environment.Exit(1); // or the test would wait for an answer
++        };
++        guard.Start();
++        // Inside a message loop, as in Woord. With only DoEvents an await goes on in another thread, and so does the macro.
++        using var start = new System.Windows.Forms.Timer { Interval = 1 };
++        start.Tick += (_, _) =>
++        {
++            start.Stop();
++            Assert.IsType<WindowsFormsSynchronizationContext>(SynchronizationContext.Current);
++            if (window == "word") Word(folder);
++            else if (window == "macro") Macro();
++            else Sheet(folder);
++            Application.ExitThread();
++        };
++        start.Start();
++        Application.Run();
++    }
++
++    static string[] Copies
++    {
++        get
++        {
++            Application.DoEvents(); // the controls post some of their events
++            return Directory.Exists(RecoveryCopy.Folder) ? Directory.GetFiles(RecoveryCopy.Folder) : [];
++        }
++    }
++
++    static void Look()
++    {
++        Application.DoEvents();
++        autosave.Look();
++    }
++
++    static Autosave autosave = null!;
++    static bool answering;
++
++    /// <summary>The only copy there is, held by its window or left behind.</summary>
++    static byte[] Copy()
++    {
++        var path = Assert.Single(Copies);
++        return autosave.Copy?.Read() ?? File.ReadAllBytes(path);
++    }
++
++    static string TextOfCopy()
++    {
++        using var server = new RichEditDocumentServer();
++        server.LoadDocument(Copy(), WordFormat.OpenXml);
++        return server.Text.Trim();
++    }
++
++    static RecoveryCopy Left(byte[] bytes, string title, string extension)
++    {
++        RecoveryCopy.Create(bytes, title, extension).Dispose(); // the window was killed
++        return RecoveryCopy.Claim(Assert.Single(Copies))!;
++    }
++
++    /// <summary>Answers every message that comes up, and returns what they said.</summary>
++    static List<string> Answer(DialogResult answer, Action action)
++    {
++        List<string> said = [];
++        Form? last = null;
++        using var timer = new System.Windows.Forms.Timer { Interval = 50 };
++        timer.Tick += (_, _) =>
++        {
++            if (Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.Modal) is not { } box || box == last) return;
++            last = box;
++            said.Add(TextOf(box));
++            box.Controls.OfType<DevExpress.XtraEditors.SimpleButton>().Single(b => b.DialogResult == answer).PerformClick();
++        };
++        timer.Start();
++        answering = true;
++        action();
++        answering = false;
++        return said;
++    }
++
++    /// <summary>The text is painted, not a label, so it comes from what the box was made with.</summary>
++    static string TextOf(Form box)
++    {
++        const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.DeclaredOnly;
++        for (var type = box.GetType(); type != null; type = type.BaseType)
++            foreach (var field in type.GetFields(all))
++                if (field.GetValue(box) is DevExpress.XtraEditors.XtraMessageBoxArgs args) return args.Text;
++        return box.GetType().Name + " " + box.Text;
++    }
++
++    static void Word(string folder)
++    {
++        using var form = new Form1 { ShowInTaskbar = false, Opacity = 0 };
++        form.Show();
++        autosave = form.Autosave;
++        var editor = form.Controls.OfType<RichEditControl>().Single();
++        var options = editor.Options.DocumentSaveOptions;
++        var status = form.Ribbon.Items.OfType<DevExpress.XtraBars.BarStaticItem>().Single(i => i.Name == "siStatus");
++        var path = Path.Combine(folder, "letter.docx");
++        using (var server = new RichEditDocumentServer { Text = "old" }) server.SaveDocument(path, WordFormat.OpenXml);
++        editor.LoadDocument(path);
++        Look();
++        Assert.Empty(Copies);
++
++        // A copy of what changed, and the document does not notice.
++        editor.Document.AppendText(" new");
++        var (revision, date) = (editor.Document.DocumentProperties.Revision, editor.Document.DocumentProperties.Modified);
++        Look();
++        Assert.Equal("", status.Caption);
++        Assert.Equal("old new", TextOfCopy());
++        Assert.StartsWith("letter~", Path.GetFileName(Copies[0]));
++        Assert.Equal((revision, date), (editor.Document.DocumentProperties.Revision, editor.Document.DocumentProperties.Modified));
++        Assert.True(editor.Modified);
++        Assert.True(editor.CanUndo);
++        Assert.Equal((path, WordFormat.OpenXml), (options.CurrentFileName, options.CurrentFormat));
++
++        // No change, no new copy. A change of only the layout is a change.
++        var before = Copies[0];
++        Look();
++        Assert.Equal(before, Copies[0]);
++        editor.Document.Sections[0].Margins.Left = 500;
++        Look();
++        Assert.NotEqual(before, Copies[0]);
++
++        // When it fails, the copy before it stays and the user can see it. Then it is tried again.
++        void Fail(object? sender, EventArgs e) => throw new IOException("disk full");
++        before = Copies[0];
++        editor.Document.AppendText("er");
++        editor.BeforeExport += Fail;
++        Look();
++        Assert.Equal(before, Assert.Single(Copies));
++        Assert.Contains("disk full", status.Caption);
++        editor.BeforeExport -= Fail;
++        Look();
++        Assert.Equal("old newer", TextOfCopy());
++        Assert.Equal("", status.Caption);
++
++        // Nothing is left once there is nothing unsaved.
++        void Gone(Action action)
++        {
++            editor.Document.AppendText("!");
++            Look();
++            Assert.Single(Copies);
++            action();
++            Assert.Empty(Copies);
++        }
++        Gone(() => form.Save());
++        Gone(() => editor.Undo());
++        Gone(() => editor.LoadDocument(path));
++        Gone(() => editor.CreateNewDocument());
++
++        // A document with a password has a copy with that password, and without it the copy is not lost.
++        editor.Document.AppendText("hidden");
++        editor.Document.Encryption.Password = "secret";
++        Look();
++        var locked = Copy();
++        Assert.Equal([0xD0, 0xCF, 0x11, 0xE0], locked[..4]);
++        editor.CreateNewDocument();
++        var password = "";
++        editor.EncryptedFilePasswordRequested += (_, e) => (e.Password, e.Handled) = (password, true);
++        editor.EncryptedFilePasswordCheckFailed += (_, e) => (e.TryAgain, e.Handled) = (false, true);
++        foreach (var wrong in new[] { "", "wrong" })
++        {
++            password = wrong;
++            Assert.Contains("still in", Assert.Single(Answer(DialogResult.OK, () => form.OpenRecovered(Left(locked, "Hidden", ".docx")))));
++            Look();
++            Assert.Equal(locked, Copy());
++            File.Delete(Copies[0]);
++        }
++        Assert.Contains("still in", Assert.Single(Answer(DialogResult.OK, () => form.OpenRecovered(Left([1, 2, 3, 4, 5], "Damaged", ".docx")))));
++        Look();
++        Assert.Equal([1, 2, 3, 4, 5], Copy());
++        File.Delete(Copies[0]);
++        password = "secret";
++        form.OpenRecovered(Left(locked, "Hidden", ".docx"));
++        Assert.Equal("hidden", editor.Text.Trim());
++
++        // A document from a copy is not saved: it asks for a name, and keeps the copy until there is a newer one or it is saved.
++        Assert.Equal(("Hidden (recovered)* - Woord", "", "Hidden.docx"), (form.Text, options.CurrentFileName, options.DefaultFileName));
++        Assert.Single(Copies);
++        editor.Document.Encryption.Password = "";
++        editor.Document.AppendText(" more");
++        Look();
++        Assert.Contains("more", TextOfCopy());
++        Assert.StartsWith("Hidden~", Path.GetFileName(Copies[0]));
++        form.SaveTo(Path.Combine(folder, "again.docx"), WordFormat.OpenXml, saveAs: true);
++        Assert.Empty(Copies);
++
++        // The VBA macros of a document are in its copy, and still there after opening it.
++        editor.CreateNewDocument();
++        var vba = EditorLocks.ModelOf(((IRichEditControl)editor).InnerControl).VbaProjectContent;
++        foreach (var name in new[] { "PROJECT", "VBA\\_VBA_PROJECT", "VBA\\dir" }) vba.Items.Add(new(name, [1, 2, 3, 4]));
++        for (var round = 0; round < 2; round++)
++        {
++            editor.Document.AppendText("x");
++            Look();
++            Assert.EndsWith(".docm", Copies[0]);
++            using (var zip = new ZipArchive(new MemoryStream(Copy()))) Assert.Contains(zip.Entries, e => e.Name == "vbaProject.bin");
++            var bytes = Copy();
++            editor.CreateNewDocument();
++            form.OpenRecovered(Left(bytes, "Macros", ".docm"));
++        }
++        Assert.Equal("Macros.docm", options.DefaultFileName);
++
++        // Windows shuts down and closes the window without an answer.
++        form.Autosave.Release();
++        Assert.Single(RecoveryCopy.Abandoned());
++    }
++
++    static void Macro()
++    {
++        using var form = new Form1 { ShowInTaskbar = false, Opacity = 0 };
++        form.Show();
++        autosave = form.Autosave;
++        var editor = form.Controls.OfType<RichEditControl>().Single();
++        void Run(string code)
++        {
++            var run = form.RunMacro("test", code);
++            while (!run.IsCompleted) Application.DoEvents();
++            run.GetAwaiter().GetResult();
++            Assert.IsType<WindowsFormsSynchronizationContext>(SynchronizationContext.Current);
++            Assert.Empty(Application.OpenForms.OfType<MacroForm>()); // it opens when there is something wrong
++        }
++        Run("var x = 1;");
++        Assert.Empty(Copies); // there was nothing to save, and there still is not
++
++        editor.Document.AppendText("mine");
++        Run($"if (System.IO.Directory.GetFiles(@\"{RecoveryCopy.Folder}\").Length != 1) throw new System.Exception(\"no copy\"); Document.AppendText(\" and more\");");
++        Assert.Equal("mine", TextOfCopy());
++        Look(); // what the macro did is not saved either
++        Assert.Equal("mine and more", TextOfCopy());
++
++        // A macro that replaces everything makes the document count as saved for a moment. The copy stays through that.
++        var before = "";
++        void Read(object? sender, EventArgs e) => before += TextOfCopy();
++        editor.EmptyDocumentCreated += Read;
++        Answer(DialogResult.No, () => Run("Editor.CreateNewDocument(); Document.AppendText(\"other\");"));
++        editor.EmptyDocumentCreated -= Read;
++        Assert.StartsWith("mine and more", before);
++        Assert.Equal("mine and more", editor.Text.Trim());
++        Look();
++        Assert.Equal("mine and more", TextOfCopy());
++        Answer(DialogResult.Yes, () => Run("Document.Text = \"other\";"));
++        Look();
++        Assert.Equal("other", TextOfCopy());
++
++        // After a macro that closes the editor, only the document from before it is left.
++        Assert.Contains("could not repair", Assert.Single(Answer(DialogResult.OK, () => Run("Document.Text = \"wiped\"; Editor.Dispose();"))));
++        Look();
++        form.Close();
++        Assert.Single(RecoveryCopy.Abandoned());
++        Assert.Equal("other", TextOfCopy());
++    }
++
++    static void Sheet(string folder)
++    {
++        using var form = new SheetForm { ShowInTaskbar = false, Opacity = 0 };
++        autosave = form.Autosave;
++        var sheet = form.Controls.OfType<SpreadsheetControl>().Single();
++        form.Show();
++        Look();
++        Assert.Empty(Copies);
++
++        string? InCopy(Func<IWorkbook, string?> read)
++        {
++            using var book = new SpreadsheetControl();
++            book.LoadDocument(Copy(), DevExpress.Spreadsheet.DocumentFormat.Xlsx);
++            return read(book.Document);
++        }
++        var path = Path.Combine(folder, "budget.xlsx");
++        Assert.True(form.Save(() => (path, DevExpress.Spreadsheet.DocumentFormat.Xlsx)));
++        var properties = sheet.Document.DocumentProperties;
++        sheet.Document.Worksheets[0]["A1"].Value = "new";
++        var date = properties.Modified;
++        Look();
++        Assert.Equal("new", InCopy(b => b.Worksheets[0]["A1"].Value.TextValue));
++        Assert.StartsWith("budget~", Path.GetFileName(Copies[0]));
++        Assert.Equal((date, true, path), (properties.Modified, sheet.Modified, sheet.Options.Save.CurrentFileName));
++
++        // Adding a sheet raises no event, and typing in a cell goes on.
++        sheet.Document.Worksheets.Add("Second");
++        sheet.Document.Worksheets.ActiveWorksheet = sheet.Document.Worksheets[0];
++        Assert.True(sheet.OpenCellEditor(CellEditorMode.Edit));
++        Look();
++        Assert.True(sheet.IsCellEditorActive);
++        Assert.Equal("Second", InCopy(b => b.Worksheets[^1].Name));
++        sheet.CloseCellEditor(CellEditorEnterValueMode.Cancel);
++
++        // A workbook that is set to manual calculation is not calculated behind the back of the user.
++        sheet.Document.DocumentSettings.Calculation.Mode = CalculationMode.Manual;
++        sheet.Document.Worksheets[0]["B1"].Value = 1;
++        sheet.Document.Worksheets[0]["B2"].Formula = "=B1+1";
++        sheet.Document.Calculate();
++        sheet.Document.Worksheets[0]["B1"].Value = 5;
++        Look();
++        Assert.Equal(2, sheet.Document.Worksheets[0]["B2"].Value.NumericValue);
++
++        Assert.True(form.Save());
++        Assert.Empty(Copies);
++        sheet.Document.Worksheets[0]["A1"].Value = "newer";
++        Look();
++        Assert.Single(Copies);
++        Answer(DialogResult.No, () => sheet.CreateCommand(DevExpress.XtraSpreadsheet.Commands.SpreadsheetCommandId.FileNew).Execute());
++        Assert.Empty(Copies);
++
++        // From a copy: no name, not saved. Without its password, or damaged, the copy stays.
++        sheet.Document.Worksheets[0]["A1"].Value = "hidden";
++        Look();
++        var plain = Copy();
++        sheet.Document.DocumentSettings.Encryption.Password = "secret";
++        Look();
++        var locked = Copy();
++        Assert.Equal([0xD0, 0xCF, 0x11, 0xE0], locked[..4]);
++        Assert.True(form.Save(() => (path, DevExpress.Spreadsheet.DocumentFormat.Xlsx)));
++        sheet.CreateNewDocument();
++        sheet.EncryptedFilePasswordRequest += (_, e) => (e.Password, e.Handled) = ("", true);
++        sheet.EncryptedFilePasswordCheckFailed += (_, e) => e.TryAgain = false; // as a user who gives up
++        foreach (var bytes in new[] { locked, plain[..(plain.Length / 2)] })
++        {
++            Assert.Contains("still in", string.Join("|", Answer(DialogResult.OK, () => form.OpenRecovered(Left(bytes, "Closed", ".xlsx")))));
++            Application.DoEvents();
++            Look();
++            Assert.Equal(bytes, Copy());
++            File.Delete(Copies[0]);
++        }
++        form.OpenRecovered(Left(plain, "Open", ".xlsx"));
++        Application.DoEvents();
++        Assert.Equal("hidden", sheet.Document.Worksheets[0]["A1"].Value.TextValue);
++        Assert.Equal(("Open (recovered)* - Woord", ""), (form.Text, sheet.Options.Save.CurrentFileName));
++        Look();
++        Assert.StartsWith("Open~", Path.GetFileName(Assert.Single(Copies)));
++
++        // Closing without saving is an answer.
++        Answer(DialogResult.No, form.Close);
++        Assert.Empty(Copies);
++    }
++}
+diff --git a/Woord.Tests/MacroTests.cs b/Woord.Tests/MacroTests.cs
+index 42290e4..8ddc3aa 100644
+--- a/Woord.Tests/MacroTests.cs
++++ b/Woord.Tests/MacroTests.cs
+@@ -254,7 +254,7 @@ public sealed class MacroFolderTests : IDisposable
+     public void A_copy_is_offered_once_its_window_is_gone()
+     {
+         Assert.Empty(RecoveryCopy.Abandoned());
+-        var copy = RecoveryCopy.Create([1, 2, 3], "Letter: \"one\"~x");
++        var copy = RecoveryCopy.Create([1, 2, 3], "Letter: \"one\"~x", ".docx");
+         Assert.Empty(RecoveryCopy.Abandoned());
+         copy.Dispose(); // the window was killed
+         var path = Assert.Single(RecoveryCopy.Abandoned());
+@@ -289,7 +289,7 @@ public sealed class MacroFolderTests : IDisposable
+         {
+             for (var i = 0; i < 100; i++)
+             {
+-                var copy = RecoveryCopy.Create([1, 2, 3], "Letter");
++                var copy = RecoveryCopy.Create([1, 2, 3], "Letter", ".xlsx");
+                 Assert.Equal([1, 2, 3], copy.Read());
+                 copy.Delete();
+             }
+@@ -338,6 +338,48 @@ public sealed class MacroFolderTests : IDisposable
+         Assert.Empty(Directory.GetFiles(RecoveryCopy.Folder));
+     }
+ 
++    [Fact]
++    public void Every_kind_of_copy_is_offered_and_other_files_stay()
++    {
++        Directory.CreateDirectory(RecoveryCopy.Folder);
++        var other = System.IO.Path.Combine(RecoveryCopy.Folder, "later version.lock");
++        File.WriteAllBytes(other, []);
++        foreach (var extension in new[] { ".docx", ".docm", ".xlsx", ".xlsm" }) RecoveryCopy.Create([1], "a", extension).Dispose();
++        var copies = RecoveryCopy.Abandoned().Select(p => RecoveryCopy.Claim(p)!).ToArray();
++        Assert.Equal([".docm", ".docx", ".xlsm", ".xlsx"], copies.Select(c => c.Extension).Order());
++        Assert.All(copies, c => Assert.Equal(c.Extension.StartsWith(".xls"), c.IsSheet));
++        foreach (var copy in copies) copy.Delete();
++        Assert.Equal([other], Directory.GetFiles(RecoveryCopy.Folder));
++        File.Delete(other);
++    }
++
++    /// <summary>One fits in this window, the others get one of their own. Cancel keeps that copy and the rest.</summary>
++    [Fact]
++    public void Each_copy_gets_its_own_answer()
++    {
++        RecoveryCopy[] Left(params string[] titles) => [.. titles.Select(t => RecoveryCopy.Create([1], t, t.StartsWith('s') ? ".xlsx" : ".docx"))];
++        static string Titles(IEnumerable<RecoveryCopy> copies) => string.Join(" ", copies.Select(c => c.Title));
++        (string Here, string Elsewhere) Answers(RecoveryCopy[] left, params DialogResult[] answers)
++        {
++            var (here, elsewhere) = Autosave.Choose(left, c => !c.IsSheet, (_, number) =>
++            {
++                Assert.Empty(RecoveryCopy.Abandoned()); // held, so another window does not ask the same
++                return answers[number - 1];
++            });
++            var result = (here?.Title ?? "", Titles(elsewhere));
++            here?.Delete();
++            foreach (var copy in elsewhere) copy.Delete();
++            return result;
++        }
++        Assert.Equal(("d1", "s1 d2"), Answers(Left("s1", "d1", "d2"), DialogResult.Yes, DialogResult.Yes, DialogResult.Yes));
++        Assert.Empty(Directory.GetFiles(RecoveryCopy.Folder));
++        Assert.Equal(("", ""), Answers(Left("d1", "s1"), DialogResult.No, DialogResult.No));
++        Assert.Empty(Directory.GetFiles(RecoveryCopy.Folder));
++        Assert.Equal(("d1", ""), Answers(Left("d1", "d2", "s1"), DialogResult.Yes, DialogResult.Cancel));
++        Assert.Equal(["d2", "s1"], RecoveryCopy.Abandoned().Select(p => System.IO.Path.GetFileName(p)[..2]).Order());
++        foreach (var path in RecoveryCopy.Abandoned()) File.Delete(path);
++    }
++
+     [Fact]
+     public void A_killed_process_leaves_a_whole_copy()
+     {
+diff --git a/Woord.Tests/McpTests.cs b/Woord.Tests/McpTests.cs
+index c0cfb42..f054a9f 100644
+--- a/Woord.Tests/McpTests.cs
++++ b/Woord.Tests/McpTests.cs
+@@ -20,7 +20,7 @@ static class Program
+         if (args is ["--hold-copy", var settings]) // MacroFolderTests kills it
+         {
+             AppSettings.DefaultPath = settings;
+-            using var copy = Woord.Macros.RecoveryCopy.Create([.. Enumerable.Repeat((byte)7, 100000)], "Killed");
++            using var copy = RecoveryCopy.Create([.. Enumerable.Repeat((byte)7, 100000)], "Killed", ".docx");
+             Console.WriteLine("held");
+             Thread.Sleep(60000);
+             return;
+@@ -47,6 +47,14 @@ static class Program
+             window.Join();
+             return;
+         }
++        if (args is ["--autosave", var kind, var place])
++        {
++            var window = new Thread(() => AutosaveTests.InWindow(kind, place));
++            window.SetApartmentState(ApartmentState.STA);
++            window.Start();
++            window.Join();
++            return;
++        }
+         if (args is not ["--mcp", ..]) return; // the test runner does not come this way
+         static McpServerTool Tool(Delegate method, string name, bool readOnly = false) => McpServerTool.Create(method, new() { Name = name, ReadOnly = readOnly, Description = "About " + name });
+         if (args.Contains("refuse"))
+diff --git a/Woord/Autosave.cs b/Woord/Autosave.cs
+new file mode 100644
+index 0000000..e46049e
+--- /dev/null
++++ b/Woord/Autosave.cs
+@@ -0,0 +1,146 @@
++using System.Diagnostics;
++using DevExpress.XtraBars;
++using DevExpress.XtraEditors;
++using Timer = System.Windows.Forms.Timer;
++
++namespace Woord;
++
++/// <summary>What goes into a copy: the document or workbook as it is now.</summary>
++sealed record Snapshot(byte[] Bytes, string Title, string Extension);
++
++/// <summary>
++/// Keeps one copy of what is not saved in this window, for after a crash. It looks every minute, on the UI thread: the controls of
++/// DevExpress can only be read there.
++/// </summary>
++sealed class Autosave
++{
++    const int Minute = 60_000;
++
++    readonly Timer timer = new() { Interval = Minute };
++    readonly Form form;
++    readonly BarItem status;
++    readonly Func<bool> modified;
++    readonly Func<Snapshot> take;
++    readonly bool seesChanges;
++
++    RecoveryCopy? copy;
++    bool changed, paused, released, mayGo;
++    string? problem;
++
++    internal RecoveryCopy? Copy => copy;
++
++    /// <param name="status">Where it says that a copy could not be made.</param>
++    /// <param name="seesChanges">Every change comes to <see cref="Changed"/>. Without that, there is a new copy every time.</param>
++    public Autosave(Form form, BarItem status, Func<bool> modified, Func<Snapshot> take, bool seesChanges)
++    {
++        (this.form, this.status, this.modified, this.take, this.seesChanges) = (form, status, modified, take, seesChanges);
++        timer.Tick += (_, _) => { if (Control.MouseButtons == MouseButtons.None) Look(); }; // not in the middle of dragging
++        // Windows can close a window that said no, when it shuts down. Then nobody has answered the question about saving.
++        form.FormClosed += (_, _) => { if (mayGo) Drop(); Release(); };
++        form.Disposed += (_, _) => { Release(); timer.Dispose(); };
++    }
++
++    public void Start() => timer.Start();
++
++    /// <summary>The user has answered the question about saving, so the window can close and the copy can go.</summary>
++    public void MayGo() => mayGo = true;
++
++    /// <summary>Something changed, or the document is no longer modified: saved, or another one.</summary>
++    public void Changed()
++    {
++        changed = true;
++        if (!paused && !form.Disposing && !form.IsDisposed && !modified()) Drop();
++    }
++
++    internal void Look()
++    {
++        if (paused || released) return;
++        mayGo = false; // still here: another program has stopped Windows from shutting down
++        if (!modified()) { Drop(); return; }
++        if (!changed && seesChanges) return;
++        var watch = Stopwatch.StartNew();
++        try
++        {
++            Keep(take());
++            if (problem != null && status.Caption == problem) status.Caption = "";
++            problem = null;
++        }
++        catch (Exception e) { status.Caption = problem = $"There is no copy of the last changes for after a crash. {e.Message}"; } // the one before it is still there
++        timer.Interval = (int)Math.Clamp(50 * watch.ElapsedMilliseconds, Minute, int.MaxValue); // at most 2% of the time
++    }
++
++    /// <summary>Makes the copy now, or throws and keeps the one before it.</summary>
++    public void Keep(Snapshot snapshot)
++    {
++        var next = RecoveryCopy.Create(snapshot.Bytes, snapshot.Title, snapshot.Extension);
++        copy?.Delete();
++        copy = next;
++        changed = false;
++    }
++
++    /// <summary>The document in this window came from this copy, which stays until there is a newer one or the document is saved.</summary>
++    public void Own(RecoveryCopy opened) => copy = opened;
++
++    /// <summary>During a macro the copy stays as it is, also when the macro replaces the whole document.</summary>
++    public void Pause() => paused = true;
++
++    public void Resume()
++    {
++        if (released) return;
++        paused = false;
++        Changed();
++    }
++
++    /// <summary>Lets go of the copy and stops. The next window that starts offers it.</summary>
++    public void Release()
++    {
++        released = true;
++        timer.Stop();
++        copy?.Dispose();
++        copy = null;
++    }
++
++    void Drop()
++    {
++        copy?.Delete();
++        copy = null;
++    }
++
++    /// <summary>Asks about the copies of windows that were killed.</summary>
++    /// <param name="open">Opens one in this window; null when there is something in it already.</param>
++    /// <param name="sheet">Whether this window is one for workbooks.</param>
++    public static void Offer(IWin32Window owner, Action<RecoveryCopy>? open, bool sheet)
++    {
++        RecoveryCopy[] left;
++        // Held during the questions, so that another window that starts now does not ask the same.
++        try { left = [.. RecoveryCopy.Abandoned().Select(RecoveryCopy.Claim).OfType<RecoveryCopy>()]; }
++        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
++        var (here, elsewhere) = Choose(left, copy => open != null && copy.IsSheet == sheet, (copy, number) => XtraMessageBox.Show(owner,
++            $"Woord was stopped before this {(copy.IsSheet ? "workbook" : "document")} was saved{(left.Length > 1 ? $" ({number} of {left.Length})" : "")}:\n\n{copy.Title}\nCopy from {copy.Time:g}\n\nOpen the copy? No throws it away.",
++            "Woord", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question));
++        foreach (var copy in elsewhere)
++        {
++            copy.Dispose(); // the other window has to hold it
++            Program.OpenWindow(Program.Recover, copy.FileName);
++        }
++        if (here != null) open!(here);
++    }
++
++    /// <summary>Cancel leaves that copy and the rest for the next start. Nothing is opened before the last answer.</summary>
++    internal static (RecoveryCopy? Here, List<RecoveryCopy> Elsewhere) Choose(RecoveryCopy[] left, Func<RecoveryCopy, bool> fits, Func<RecoveryCopy, int, DialogResult> ask)
++    {
++        RecoveryCopy? here = null;
++        List<RecoveryCopy> elsewhere = [];
++        for (var i = 0; i < left.Length; i++)
++            switch (ask(left[i], i + 1))
++            {
++                case DialogResult.Yes when here == null && fits(left[i]): here = left[i]; break;
++                case DialogResult.Yes: elsewhere.Add(left[i]); break;
++                case DialogResult.No: left[i].Delete(); break;
++                default:
++                    foreach (var copy in left[i..]) copy.Dispose();
++                    return (here, elsewhere);
++            }
++        return (here, elsewhere);
++    }
++}
+diff --git a/Woord/Form1.Macros.cs b/Woord/Form1.Macros.cs
+index b3136fe..16aec6c 100644
+--- a/Woord/Form1.Macros.cs
++++ b/Woord/Form1.Macros.cs
+@@ -7,14 +7,13 @@ using Woord.Macros;
+ 
+ namespace Woord
+ {
+-    /// <summary>The Macros page of the ribbon, running a macro on the document, and the copy that is left when a macro never ended.</summary>
++    /// <summary>The Macros page of the ribbon, and running a macro on the document.</summary>
+     public partial class Form1
+     {
+         readonly RepositoryItemComboBox macroNames = new() { TextEditStyle = DevExpress.XtraEditors.Controls.TextEditStyles.DisableTextEditor, NullText = "Choose a macro" };
+         BarEditItem macroChoice = null!;
+         MacroForm? macroWindow;
+         bool macroRunning;
+-        RecoveryCopy? recovered; // what is open in this window, until it closes
+ 
+         void InitializeMacros()
+         {
+@@ -33,7 +32,6 @@ namespace Woord
+             }
+             ribbonControl.Pages.Insert(ribbonControl.Pages.IndexOf(mailingsRibbonPage1) + 2, page); // after AI
+             ShowMacros();
+-            FormClosed += (_, _) => recovered?.Delete(); // the user has answered the question about saving it
+         }
+ 
+         void ShowMacros(string? select = null)
+@@ -77,13 +75,14 @@ namespace Woord
+         }
+ 
+         /// <summary>Only ever called because the user pressed Run.</summary>
+-        async Task RunMacro(string name, string code)
++        internal async Task RunMacro(string name, string code)
+         {
+             if (macroRunning) return;
+             if (richEditControl.IsDisposed) { TellAboutMacro("An earlier macro closed the document. Close this window and start Woord again."); return; }
+             if (busy != null) { TellAboutMacro($"{name} cannot run now: Woord is still busy with this document."); return; }
+             using var running = busy = new CancellationTokenSource(); // before the first await, so that a second Run stops above
+             macroRunning = true;
++            Autosave.Pause();
+             if (macroWindow != null) macroWindow.Running = true;
+             chat?.Stop();
+             // Not Enabled = false, as RunBusy does: the commands of a disabled editor do nothing, and a macro may use them.
+@@ -96,8 +95,7 @@ namespace Woord
+             var options = richEditControl.Options.DocumentSaveOptions;
+             var (file, format, newName, modified, unsavedTitle) = (options.CurrentFileName, options.CurrentFormat, options.DefaultFileName, richEditControl.Modified, title);
+             var path = MacroFiles.PathOf(name);
+-            RecoveryCopy? copy = null;
+-            byte[] before = [];
++            Snapshot? before = null;
+             MacroResult? result = null;
+             IReadOnlyList<MacroProblem> problems = [];
+             string? failure = null;
+@@ -107,8 +105,9 @@ namespace Woord
+                 (var run, problems) = await Macro.Compile(code, path);
+                 if (run != null)
+                 {
+-                    before = richEditControl.SaveDocument(DocumentFormat.OpenXml);
+-                    copy = RecoveryCopy.Create(before, string.IsNullOrEmpty(file) ? title ?? "New document" : Path.GetFileNameWithoutExtension(file));
++                    // Also when nothing has changed: a macro that never ends can only be stopped by ending Woord.
++                    before = TakeSnapshot();
++                    Autosave.Keep(before);
+                     siStatus.Caption = $"Running {name}...";
+                     ribbonStatusBar.Refresh(); // a macro that does not await leaves no time to paint
+                     result = await Macro.Run(run, path, richEditControl, records);
+@@ -129,18 +128,28 @@ namespace Woord
+                     busy = null;
+                 }
+             }
+-            if (IsDisposed) { copy?.Dispose(); return; }
++            if (IsDisposed) { Autosave.Release(); return; }
+             siStatus.Caption = "";
+ 
+             if (failure != null) TellAboutMacro($"{name} was not run.\n\n{failure}");
+             else if (result?.Problem is { } problem) problems = [problem];
+             if (result?.Broken == true)
+             {
+-                copy!.Dispose(); // and stays: it is offered at the next start
++                Autosave.Release(); // the copy stays: it is offered at the next start
+                 TellAboutMacro($"{name} left the editor in a state that Woord could not repair. Close this window without saving and start Woord again. It offers the document as it was before the macro.");
+                 return;
+             }
+-            if (result?.Replaced == true)
++            try { if (result?.Replaced == true) KeepOrGoBack(); }
++            finally { Autosave.Resume(); }
++            if (failure != null) return;
++            if (problems.Count == 0 && string.IsNullOrWhiteSpace(result?.Output) && macroWindow is not { IsDisposed: false, Visible: true })
++            {
++                siStatus.Caption = $"{name} is done.{(result?.Replaced == true ? "" : " Undo takes it back.")}";
++                return;
++            }
++            OpenMacroWindow(window => { if (!window.Visible) window.Open(name); }).Report(name, code, result?.Output ?? "", problems);
++
++            void KeepOrGoBack()
+             {
+                 // The document counts as new now, but the user has not saved this text anywhere.
+                 richEditControl.Modified = true;
+@@ -149,20 +158,12 @@ namespace Woord
+                 if (XtraMessageBox.Show(this, $"{name} replaced the whole document, so Undo cannot bring the old one back.\n\nKeep the new document?\nNo goes back to the document as it was before the macro.",
+                     "Woord", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.No)
+                 {
+-                    richEditControl.LoadDocument(before, DocumentFormat.OpenXml);
++                    richEditControl.LoadDocument(before!.Bytes, FormatOf(before.Extension));
+                     (options.CurrentFileName, options.CurrentFormat, options.DefaultFileName) = (file, format, newName);
+                     richEditControl.Modified = modified;
+                     ShowTitle(unsavedTitle);
+                 }
+             }
+-            copy?.Delete();
+-            if (failure != null) return;
+-            if (problems.Count == 0 && string.IsNullOrWhiteSpace(result?.Output) && macroWindow is not { IsDisposed: false, Visible: true })
+-            {
+-                siStatus.Caption = $"{name} is done.{(result?.Replaced == true ? "" : " Undo takes it back.")}";
+-                return;
+-            }
+-            OpenMacroWindow(window => { if (!window.Visible) window.Open(name); }).Report(name, code, result?.Output ?? "", problems);
+         }
+ 
+         Task ProposeMacro(string name, string code, CancellationToken cancellation) => InvokeAsync(() =>
+@@ -173,51 +174,6 @@ namespace Woord
+ 
+         void TellAboutMacro(string text) => XtraMessageBox.Show(this, text, "Woord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+ 
+-        /// <summary>A window that was killed during a macro left a copy of its document.</summary>
+-        void OfferRecovery(bool here)
+-        {
+-            string[] left;
+-            try { left = RecoveryCopy.Abandoned(); }
+-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
+-            // Held during the question, so that another window that starts now does not ask the same.
+-            if (left.Select(RecoveryCopy.Claim).FirstOrDefault(c => c != null) is not { } copy) return;
+-            switch (XtraMessageBox.Show(this, $"Woord was stopped while a macro was running. There is a copy of the document from just before it:\n\n{copy.Title}, {copy.Time:g}\n\nOpen it? No throws the copy away.",
+-                "Woord", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question))
+-            {
+-                case DialogResult.Yes when here: OpenRecovered(copy); break;
+-                case DialogResult.Yes:
+-                    copy.Dispose();
+-                    Program.OpenWindow(Program.Recover, copy.FileName);
+-                    break;
+-                case DialogResult.No: copy.Delete(); break;
+-                default: copy.Dispose(); break; // asked again at the next start
+-            }
+-        }
+-
+-        void OpenRecovered(RecoveryCopy? copy)
+-        {
+-            if (copy == null)
+-            {
+-                TellAboutMacro("That copy is already open in another window, or it is gone.");
+-                return;
+-            }
+-            try
+-            {
+-                richEditControl.LoadDocument(copy.Read(), DocumentFormat.OpenXml);
+-                // No current file name, so Save asks for one: the user has to compare it with the original first.
+-                var options = richEditControl.Options.DocumentSaveOptions;
+-                (options.CurrentFileName, options.DefaultFileName) = ("", copy.Title + ".docx");
+-                richEditControl.Modified = true;
+-                ShowTitle(copy.Title + " (recovered)");
+-                recovered = copy;
+-            }
+-            catch (Exception e)
+-            {
+-                copy.Dispose();
+-                TellAboutMacro($"The copy could not be opened. It is still in {RecoveryCopy.Folder}\n\n{e.Message}");
+-            }
+-        }
+-
+         /// <summary>Swallows keys and the mouse while a macro runs. A dialog of the macro itself is another window, and gets them.</summary>
+         sealed class InputBlock(params Form?[] windows) : IMessageFilter
+         {
+diff --git a/Woord/Form1.cs b/Woord/Form1.cs
+index 6d74b1d..0b6035c 100644
+--- a/Woord/Form1.cs
++++ b/Woord/Form1.cs
+@@ -1,4 +1,5 @@
+-﻿using System.Runtime.CompilerServices;
++﻿using System.IO.Compression;
++using System.Runtime.CompilerServices;
+ using DevExpress.Office.Internal;
+ using DevExpress.Office.Services;
+ using DevExpress.XtraBars;
+@@ -7,6 +8,7 @@ using DevExpress.XtraEditors;
+ using DevExpress.XtraRichEdit;
+ using DevExpress.XtraRichEdit.Commands;
+ using DevExpress.XtraRichEdit.Internal;
++using DevExpress.XtraRichEdit.Model;
+ using DevExpress.XtraRichEdit.Services;
+ using DevExpress.XtraSpreadsheet.Services;
+ using Woord.Macros;
+@@ -24,6 +26,7 @@ namespace Woord
+         AppSettings settings = AppSettings.Load();
+         CancellationTokenSource? busy;
+         string? title;
++        internal readonly Autosave Autosave;
+ 
+         public Form1()
+         {
+@@ -34,6 +37,7 @@ namespace Woord
+             InitializeMailMerge();
+             InitializeAi();
+             InitializeMacros();
++            Autosave = new(this, siStatus, () => richEditControl.Modified, TakeSnapshot, seesChanges: true);
+             InitializeRichEditControl();
+             ribbonControl.SelectedPage = homeRibbonPage1;
+         }
+@@ -70,7 +74,8 @@ namespace Woord
+             var save = richEditControl.Options.DocumentSaveOptions;
+             var newName = save.DefaultFileName;
+             richEditControl.EmptyDocumentCreated += (_, _) => { chat?.Stop(); siStatus.Caption = ""; save.DefaultFileName = newName; ShowTitle(null); };
+-            richEditControl.ModifiedChanged += (_, _) => ShowTitle(title);
++            richEditControl.ModifiedChanged += (_, _) => { ShowTitle(title); Autosave.Changed(); };
++            richEditControl.ContentChanged += (_, _) => Autosave.Changed();
+             save.Changed += (_, e) => { if (e.Name == nameof(save.CurrentFileName)) ShowTitle(title); }; // Save As
+             ShowTitle(null);
+ 
+@@ -78,13 +83,67 @@ namespace Woord
+             var args = Environment.GetCommandLineArgs();
+             Shown += (_, _) =>
+             {
+-                if (args is [_, Program.Recover, var copy]) { OpenRecovered(RecoveryCopy.Claim(copy)); return; }
+-                var file = args.Length > 1 && File.Exists(args[1]);
+-                if (file) OpenFile(args[1]);
+-                OfferRecovery(here: !file);
++                if (args is [_, Program.Recover, var copy]) OpenRecovered(RecoveryCopy.Claim(copy));
++                else
++                {
++                    var file = args.Length > 1 && File.Exists(args[1]);
++                    if (file) OpenFile(args[1]);
++                    Autosave.Offer(this, file ? null : OpenRecovered, sheet: false);
++                }
++                Autosave.Start();
+             };
+         }
+ 
++        const string Recovered = " (recovered)";
++
++        /// <summary>The document as it is, for a copy. A normal save would count as a revision, and the format docx loses the VBA macros.</summary>
++        Snapshot TakeSnapshot()
++        {
++            var model = EditorLocks.ModelOf(((IRichEditControl)richEditControl).InnerControl);
++            var file = richEditControl.Options.DocumentSaveOptions.CurrentFileName;
++            var macros = !model.VbaProjectContent.IsEmpty;
++            using var stream = new MemoryStream();
++            SaveDocumentCore(null, model, stream, macros ? DocumentFormat.Docm : DocumentFormat.OpenXml, "");
++            return new(stream.ToArray(), string.IsNullOrEmpty(file) ? title?.Replace(Recovered, "") ?? "New document" : Path.GetFileNameWithoutExtension(file), macros ? ".docm" : ".docx");
++        }
++
++        static DocumentFormat FormatOf(string extension) => extension == ".docm" ? DocumentFormat.Docm : DocumentFormat.OpenXml;
++
++        /// <summary>
++        /// The editor does not say that it could not read a file, or that no password was given: it goes on with an empty document. The
++        /// copy would then be replaced by nothing.
++        /// </summary>
++        internal void OpenRecovered(RecoveryCopy? copy)
++        {
++            if (copy == null)
++            {
++                XtraMessageBox.Show(this, "That copy is already open in another window, or it is gone.", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
++                return;
++            }
++            var problem = "It is damaged, or its password was not given.";
++            var opened = false;
++            try
++            {
++                var bytes = copy.Read();
++                var locked = bytes is [0xD0, 0xCF, 0x11, 0xE0, ..]; // a document with a password is not a zip
++                if (!locked) using (new ZipArchive(new MemoryStream(bytes))) { } // throws when it is not whole
++                opened = richEditControl.LoadDocument(bytes, FormatOf(copy.Extension)) && (!locked || !string.IsNullOrEmpty(richEditControl.Document.Encryption.Password));
++            }
++            catch (Exception e) { problem = e.Message; }
++            if (!opened)
++            {
++                copy.Dispose();
++                XtraMessageBox.Show(this, $"The copy of {copy.Title} could not be opened. It is still in {RecoveryCopy.Folder}\n\n{problem}", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
++                return;
++            }
++            // No current file name, so Save asks for one: the user has to compare it with the original first.
++            var options = richEditControl.Options.DocumentSaveOptions;
++            (options.CurrentFileName, options.DefaultFileName) = ("", copy.Title + copy.Extension);
++            richEditControl.Modified = true;
++            ShowTitle(copy.Title + Recovered);
++            Autosave.Own(copy);
++        }
++
+         /// <summary>The title of a converted PDF is not its file name: the document has not been saved yet.</summary>
+         void ShowTitle(string? unsavedTitle)
+         {
+@@ -267,6 +326,10 @@ namespace Woord
+         [UnsafeAccessor(UnsafeAccessorKind.Method)]
+         static extern void SaveDocumentToStream(InnerRichEditDocumentServer server, Stream stream, ExportParameters<DocumentFormat, bool> parameters, bool isSaveAs);
+ 
++        // The same without the revision number and the date.
++        [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
++        static extern void SaveDocumentCore(InnerRichEditDocumentServer? type, DocumentModel model, Stream stream, DocumentFormat format, string targetUri);
++
+         /// <summary>Offers to save unsaved work. False means: keep the document open.</summary>
+         bool ConfirmClose()
+         {
+@@ -282,7 +345,9 @@ namespace Woord
+             base.OnFormClosing(e);
+             if (e.Cancel) return;
+             e.Cancel = !ConfirmClose();
+-            if (!e.Cancel) busy?.Cancel();
++            if (e.Cancel) return;
++            busy?.Cancel();
++            Autosave.MayGo();
+         }
+ 
+         sealed class CommandFactory(Form1 form, IRichEditCommandFactoryService inner) : IRichEditCommandFactoryService
+diff --git a/Woord/Program.cs b/Woord/Program.cs
+index f12c366..87ae87b 100644
+--- a/Woord/Program.cs
++++ b/Woord/Program.cs
+@@ -19,7 +19,7 @@ namespace Woord
+             var settings = AppSettings.Load();
+             if (settings.Skin != "") look.SetSkinStyle(settings.Skin, settings.SkinPalette);
+             var (skin, palette) = (look.SkinName, look.ActiveSvgPaletteName);
+-            Application.Run(args is [NewSheet] ? new SheetForm() : args is [var path, ..] && SheetForm.IsSheet(path) ? new SheetForm(Path.GetFullPath(path)) : new Form1());
++            Application.Run(args is [NewSheet] ? new SheetForm() : args is [Recover, var copy] && SheetForm.IsSheet(copy) ? new SheetForm(copy, recover: true) : args is [var path, ..] && SheetForm.IsSheet(path) ? new SheetForm(Path.GetFullPath(path)) : new Form1());
+ 
+             // Every window is a process, so a skin that is not remembered would only change one of them.
+             if ((skin, palette) == (look.SkinName, look.ActiveSvgPaletteName)) return;
+diff --git a/Woord/Macros/RecoveryCopy.cs b/Woord/RecoveryCopy.cs
+similarity index 76%
+rename from Woord/Macros/RecoveryCopy.cs
+rename to Woord/RecoveryCopy.cs
+index 9415110..bf9dd9c 100644
+--- a/Woord/Macros/RecoveryCopy.cs
++++ b/Woord/RecoveryCopy.cs
+@@ -1,12 +1,13 @@
+-namespace Woord.Macros;
++namespace Woord;
+ 
+ /// <summary>
+-/// The document as it was just before a macro. A macro in an endless loop can only be stopped by ending Woord, and this is
+-/// what is left then. The file is held open for as long as its window lives, so a copy that nobody holds was left behind.
++/// A copy of a document or workbook that is not saved yet, for when Woord is stopped: a crash, or a macro in an endless loop. The
++/// file is held open for as long as its window lives, so a copy that nobody holds was left behind.
+ /// </summary>
+ public sealed class RecoveryCopy : IDisposable
+ {
+-    const string Extension = ".docx", Unfinished = ".part";
++    const string Unfinished = ".part";
++    static readonly string[] Extensions = [".docx", ".docm", ".xlsx", ".xlsm"];
+ 
+     readonly FileStream file;
+ 
+@@ -20,8 +21,10 @@ public sealed class RecoveryCopy : IDisposable
+     /// <summary>The name of the document, without the unique part that is added to the file.</summary>
+     public string Title => Path.GetFileNameWithoutExtension(FileName) is var name && name.LastIndexOf('~') is > 0 and var at ? name[..at] : name;
+     public DateTime Time => File.GetLastWriteTime(FileName);
++    public string Extension => Path.GetExtension(FileName).ToLowerInvariant();
++    public bool IsSheet => Extension.StartsWith(".xls");
+ 
+-    public static RecoveryCopy Create(byte[] docx, string title)
++    public static RecoveryCopy Create(byte[] bytes, string title, string extension)
+     {
+         Directory.CreateDirectory(Folder);
+         title = new string([.. title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)]);
+@@ -32,10 +35,10 @@ public sealed class RecoveryCopy : IDisposable
+         var part = new FileStream(path + Unfinished, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Delete);
+         try
+         {
+-            part.Write(docx);
++            part.Write(bytes);
+             part.Flush(flushToDisk: true);
+-            File.Move(path + Unfinished, path + Extension);
+-            return new(part, path + Extension);
++            File.Move(path + Unfinished, path + extension);
++            return new(part, path + extension);
+         }
+         catch
+         {
+@@ -51,9 +54,11 @@ public sealed class RecoveryCopy : IDisposable
+         var found = new List<(string Path, DateTime Time)>();
+         foreach (var path in Directory.GetFiles(Folder))
+         {
++            var unfinished = path.EndsWith(Unfinished, StringComparison.OrdinalIgnoreCase);
++            if (!unfinished && !Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase)) continue; // not ours
+             using var copy = Claim(path);
+             if (copy == null) continue; // of a window that is still there
+-            if (copy.file.Length == 0 || !path.EndsWith(Extension, StringComparison.OrdinalIgnoreCase)) copy.Delete();
++            if (copy.file.Length == 0 || unfinished) copy.Delete();
+             else found.Add((path, copy.Time));
+         }
+         return [.. found.OrderByDescending(f => f.Time).Select(f => f.Path)];
+diff --git a/Woord/Sheets/SheetForm.cs b/Woord/Sheets/SheetForm.cs
+index 2feaea0..28e0d00 100644
+--- a/Woord/Sheets/SheetForm.cs
++++ b/Woord/Sheets/SheetForm.cs
+@@ -1,11 +1,16 @@
++using System.Runtime.CompilerServices;
+ using DevExpress.AIIntegration;
+ using DevExpress.AIIntegration.WinForms;
+ using DevExpress.Utils.Behaviors;
+ using DevExpress.Utils.Commands;
++using DevExpress.XtraBars;
+ using DevExpress.XtraBars.Ribbon;
+ using DevExpress.XtraEditors;
+ using DevExpress.XtraSpreadsheet;
+ using DevExpress.XtraSpreadsheet.Commands;
++using DevExpress.XtraSpreadsheet.Export;
++using DevExpress.XtraSpreadsheet.Export.OpenXml;
++using DevExpress.XtraSpreadsheet.Export.Xlsm;
+ using DevExpress.XtraSpreadsheet.Internal;
+ using DevExpress.XtraSpreadsheet.Services;
+ using Woord.Ai;
+@@ -21,10 +26,14 @@ public sealed class SheetForm : RibbonForm
+ 
+     readonly SpreadsheetControl sheet = new() { Dock = DockStyle.Fill };
+     readonly System.ComponentModel.Container components = new();
++    internal readonly Autosave Autosave;
++    string? title; // of a workbook from a copy, which has no file yet
++    bool recovering;
+ 
+     public static bool IsSheet(string path) => Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+ 
+-    public SheetForm(string? path = null)
++    /// <param name="recover">The path is a copy that was left behind, not a file of the user.</param>
++    public SheetForm(string? path = null, bool recover = false)
+     {
+         ClientSize = new Size(LogicalToDeviceUnits(1200), LogicalToDeviceUnits(800));
+         StartPosition = FormStartPosition.CenterScreen;
+@@ -32,7 +41,11 @@ public sealed class SheetForm : RibbonForm
+         ribbon.SelectedPage = ribbon.Pages["Home"];
+         Controls.Add(sheet);
+         Controls.Add(new SpreadsheetFormulaBar { SpreadsheetControl = sheet, Dock = DockStyle.Top });
+-        Controls.Add(sheet.CreateRibbonStatusBar(ribbon));
++        var statusBar = sheet.CreateRibbonStatusBar(ribbon);
++        var status = new BarStaticItem();
++        ribbon.Items.Add(status);
++        statusBar.ItemLinks.Add(status);
++        Controls.Add(statusBar);
+         Controls.Add(ribbon);
+         Ribbon = ribbon;
+ 
+@@ -52,13 +65,78 @@ public sealed class SheetForm : RibbonForm
+             e.Handled = e.TryAgain = true; // asks again until it is right or cancelled
+         };
+         sheet.DocumentClosing += (_, e) => e.Cancel = !ConfirmClose();
+-        sheet.InvalidFormatException += (_, e) => BeginInvoke(() => Unreadable(e.SourceUri, e.Exception)); // after the control is done with it
++        sheet.InvalidFormatException += (_, e) => { if (!recovering) BeginInvoke(() => Unreadable(e.SourceUri, e.Exception)); }; // after the control is done with it
+         sheet.UnhandledException += (_, e) => { e.Handled = true; Tell(e.Exception.Message); };
+-        sheet.DocumentLoaded += (_, _) => ShowTitle();
+-        sheet.EmptyDocumentCreated += (_, _) => ShowTitle();
+-        sheet.ModifiedChanged += (_, _) => ShowTitle();
++        // Adding a sheet raises no event at all, and a new workbook only its own.
++        Autosave = new(this, status, () => sheet.Modified, TakeSnapshot, seesChanges: false);
++        sheet.DocumentLoaded += (_, _) => { title = null; ShowTitle(); Autosave.Changed(); };
++        sheet.EmptyDocumentCreated += (_, _) => { title = null; ShowTitle(); Autosave.Changed(); };
++        sheet.ModifiedChanged += (_, _) => { ShowTitle(); Autosave.Changed(); };
+         ShowTitle();
+-        if (path != null) Shown += (_, _) => Open(path);
++        Shown += (_, _) =>
++        {
++            if (recover) OpenRecovered(RecoveryCopy.Claim(path!));
++            else
++            {
++                if (path != null) Open(path);
++                Autosave.Offer(this, path == null ? OpenRecovered : null, sheet: true);
++            }
++            Autosave.Start();
++        };
++    }
++
++    /// <summary>
++    /// The workbook as it is, for a copy. SaveDocument would commit what is being typed in a cell, calculate a workbook that is set to
++    /// manual, and show Saving in the status bar.
++    /// </summary>
++    Snapshot TakeSnapshot()
++    {
++        var model = ((ISpreadsheetControl)sheet).InnerControl.DocumentModel;
++        var file = sheet.Options.Save.CurrentFileName;
++        var macros = sheet.Document.HasMacros;
++        var options = macros ? new XlsmDocumentExporterOptions() : new OpenXmlDocumentExporterOptions();
++        SetClipboardMode(options, true); // all it does here is leave out Saving
++        using var stream = new MemoryStream();
++        (macros ? new XlsmExporter(model, (XlsmDocumentExporterOptions)options) : new OpenXmlExporter(model, options)).Export(stream);
++        return new(stream.ToArray(), string.IsNullOrEmpty(file) ? title ?? "New spreadsheet" : Path.GetFileNameWithoutExtension(file), macros ? ".xlsm" : ".xlsx");
++    }
++
++    // Internal to DevExpress, so check it at the next upgrade.
++    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ClipboardMode")]
++    static extern void SetClipboardMode(DocumentExporterOptions options, bool value);
++
++    internal void OpenRecovered(RecoveryCopy? copy)
++    {
++        if (copy == null)
++        {
++            Tell("That copy is already open in another window, or it is gone.");
++            return;
++        }
++        var format = copy.Extension == ".xlsm" ? DocumentFormat.Xlsm : DocumentFormat.Xlsx;
++        var problem = "It is damaged, or its password was not given.";
++        var opened = false;
++        recovering = true;
++        try { opened = sheet.LoadDocument(copy.Read(), format); }
++        catch (Exception e) { problem = e.Message; }
++        finally { recovering = false; }
++        if (!opened)
++        {
++            copy.Dispose();
++            sheet.CreateNewDocument();
++            Tell($"The copy of {copy.Title} could not be opened. It is still in {RecoveryCopy.Folder}\n\n{problem}");
++            return;
++        }
++        // Later, because the control still has to say that it loaded a workbook, and that makes it count as saved.
++        BeginInvoke(() =>
++        {
++            // No current file name, so Save asks for one: the user has to compare it with the original first.
++            var options = sheet.Options.Save;
++            (options.CurrentFileName, options.CurrentFormat, options.DefaultFileName) = ("", format, copy.Title + copy.Extension);
++            title = copy.Title;
++            sheet.Modified = true;
++            ShowTitle();
++            Autosave.Own(copy);
++        });
+     }
+ 
+     /// <summary>
+@@ -94,7 +172,7 @@ public sealed class SheetForm : RibbonForm
+     void ShowTitle()
+     {
+         var file = Path.GetFileName(sheet.Options.Save.CurrentFileName);
+-        Text = $"{(string.IsNullOrEmpty(file) ? "New spreadsheet" : file)}{(sheet.Modified ? "*" : "")} - Woord";
++        Text = $"{(!string.IsNullOrEmpty(file) ? file : title == null ? "New spreadsheet" : title + " (recovered)")}{(sheet.Modified ? "*" : "")} - Woord";
+     }
+ 
+     /// <summary>Offers to save unsaved work. False means: keep the file open.</summary>
+@@ -164,6 +242,7 @@ public sealed class SheetForm : RibbonForm
+     {
+         base.OnFormClosing(e);
+         if (!e.Cancel) e.Cancel = !FinishTyping() || !ConfirmClose();
++        if (!e.Cancel) Autosave.MayGo();
+     }
+ 
+     protected override void Dispose(bool disposing)

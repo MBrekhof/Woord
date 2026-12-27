@@ -19,7 +19,7 @@ namespace Woord
             var settings = AppSettings.Load();
             if (settings.Skin != "") look.SetSkinStyle(settings.Skin, settings.SkinPalette);
             var (skin, palette) = (look.SkinName, look.ActiveSvgPaletteName);
-            Application.Run(args is [NewSheet] ? new SheetForm() : args is [var path, ..] && SheetForm.IsSheet(path) ? new SheetForm(Path.GetFullPath(path)) : new Form1());
+            Application.Run(args is [NewSheet] ? new SheetForm() : args is [Recover, var copy] && SheetForm.IsSheet(copy) ? new SheetForm(copy, recover: true) : args is [var path, ..] && SheetForm.IsSheet(path) ? new SheetForm(Path.GetFullPath(path)) : new Form1());
 
             // Every window is a process, so a skin that is not remembered would only change one of them.
             if ((skin, palette) == (look.SkinName, look.ActiveSvgPaletteName)) return;

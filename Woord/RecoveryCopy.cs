@@ -1,12 +1,13 @@
-namespace Woord.Macros;
+namespace Woord;
 
 /// <summary>
-/// The document as it was just before a macro. A macro in an endless loop can only be stopped by ending Woord, and this is
-/// what is left then. The file is held open for as long as its window lives, so a copy that nobody holds was left behind.
+/// A copy of a document or workbook that is not saved yet, for when Woord is stopped: a crash, or a macro in an endless loop. The
+/// file is held open for as long as its window lives, so a copy that nobody holds was left behind.
 /// </summary>
 public sealed class RecoveryCopy : IDisposable
 {
-    const string Extension = ".docx", Unfinished = ".part";
+    const string Unfinished = ".part";
+    static readonly string[] Extensions = [".docx", ".docm", ".xlsx", ".xlsm"];
 
     readonly FileStream file;
 
@@ -20,8 +21,10 @@ public sealed class RecoveryCopy : IDisposable
     /// <summary>The name of the document, without the unique part that is added to the file.</summary>
     public string Title => Path.GetFileNameWithoutExtension(FileName) is var name && name.LastIndexOf('~') is > 0 and var at ? name[..at] : name;
     public DateTime Time => File.GetLastWriteTime(FileName);
+    public string Extension => Path.GetExtension(FileName).ToLowerInvariant();
+    public bool IsSheet => Extension.StartsWith(".xls");
 
-    public static RecoveryCopy Create(byte[] docx, string title)
+    public static RecoveryCopy Create(byte[] bytes, string title, string extension)
     {
         Directory.CreateDirectory(Folder);
         title = new string([.. title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)]);
@@ -32,10 +35,10 @@ public sealed class RecoveryCopy : IDisposable
         var part = new FileStream(path + Unfinished, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Delete);
         try
         {
-            part.Write(docx);
+            part.Write(bytes);
             part.Flush(flushToDisk: true);
-            File.Move(path + Unfinished, path + Extension);
-            return new(part, path + Extension);
+            File.Move(path + Unfinished, path + extension);
+            return new(part, path + extension);
         }
         catch
         {
@@ -51,9 +54,11 @@ public sealed class RecoveryCopy : IDisposable
         var found = new List<(string Path, DateTime Time)>();
         foreach (var path in Directory.GetFiles(Folder))
         {
+            var unfinished = path.EndsWith(Unfinished, StringComparison.OrdinalIgnoreCase);
+            if (!unfinished && !Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase)) continue; // not ours
             using var copy = Claim(path);
             if (copy == null) continue; // of a window that is still there
-            if (copy.file.Length == 0 || !path.EndsWith(Extension, StringComparison.OrdinalIgnoreCase)) copy.Delete();
+            if (copy.file.Length == 0 || unfinished) copy.Delete();
             else found.Add((path, copy.Time));
         }
         return [.. found.OrderByDescending(f => f.Time).Select(f => f.Path)];

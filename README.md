@@ -88,6 +88,11 @@ A macro can do everything that you can do on your computer, so read one that you
 files in `%APPDATA%\Woord\Macros`, never part of a document. The window to write them in needs the WebView2 Runtime, which comes
 with Windows 11.
 
+## After a crash
+
+Woord keeps a copy of unsaved documents and workbooks and renews it every minute. When Woord was stopped before you could save, it offers
+the copy the next time it starts. The copies are in `%APPDATA%\Woord\Recovery` and go away once you save, or close without saving.
+
 ## Limits
 
 - A macro that never ends can only be stopped by ending Woord in Task Manager. The next time Woord starts, it offers the document

@@ -1,11 +1,16 @@
+using System.Runtime.CompilerServices;
 using DevExpress.AIIntegration;
 using DevExpress.AIIntegration.WinForms;
 using DevExpress.Utils.Behaviors;
 using DevExpress.Utils.Commands;
+using DevExpress.XtraBars;
 using DevExpress.XtraBars.Ribbon;
 using DevExpress.XtraEditors;
 using DevExpress.XtraSpreadsheet;
 using DevExpress.XtraSpreadsheet.Commands;
+using DevExpress.XtraSpreadsheet.Export;
+using DevExpress.XtraSpreadsheet.Export.OpenXml;
+using DevExpress.XtraSpreadsheet.Export.Xlsm;
 using DevExpress.XtraSpreadsheet.Internal;
 using DevExpress.XtraSpreadsheet.Services;
 using Woord.Ai;
@@ -21,10 +26,14 @@ public sealed class SheetForm : RibbonForm
 
     readonly SpreadsheetControl sheet = new() { Dock = DockStyle.Fill };
     readonly System.ComponentModel.Container components = new();
+    internal readonly Autosave Autosave;
+    string? title; // of a workbook from a copy, which has no file yet
+    bool recovering;
 
     public static bool IsSheet(string path) => Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
-    public SheetForm(string? path = null)
+    /// <param name="recover">The path is a copy that was left behind, not a file of the user.</param>
+    public SheetForm(string? path = null, bool recover = false)
     {
         ClientSize = new Size(LogicalToDeviceUnits(1200), LogicalToDeviceUnits(800));
         StartPosition = FormStartPosition.CenterScreen;
@@ -32,7 +41,11 @@ public sealed class SheetForm : RibbonForm
         ribbon.SelectedPage = ribbon.Pages["Home"];
         Controls.Add(sheet);
         Controls.Add(new SpreadsheetFormulaBar { SpreadsheetControl = sheet, Dock = DockStyle.Top });
-        Controls.Add(sheet.CreateRibbonStatusBar(ribbon));
+        var statusBar = sheet.CreateRibbonStatusBar(ribbon);
+        var status = new BarStaticItem();
+        ribbon.Items.Add(status);
+        statusBar.ItemLinks.Add(status);
+        Controls.Add(statusBar);
         Controls.Add(ribbon);
         Ribbon = ribbon;
 
@@ -52,13 +65,84 @@ public sealed class SheetForm : RibbonForm
             e.Handled = e.TryAgain = true; // asks again until it is right or cancelled
         };
         sheet.DocumentClosing += (_, e) => e.Cancel = !ConfirmClose();
-        sheet.InvalidFormatException += (_, e) => BeginInvoke(() => Unreadable(e.SourceUri, e.Exception)); // after the control is done with it
+        sheet.InvalidFormatException += (_, e) => { if (!recovering) BeginInvoke(() => Unreadable(e.SourceUri, e.Exception)); }; // after the control is done with it
         sheet.UnhandledException += (_, e) => { e.Handled = true; Tell(e.Exception.Message); };
-        sheet.DocumentLoaded += (_, _) => ShowTitle();
-        sheet.EmptyDocumentCreated += (_, _) => ShowTitle();
-        sheet.ModifiedChanged += (_, _) => ShowTitle();
+        // Adding a sheet raises no event at all, and a new workbook only its own.
+        Autosave = new(this, status, () => sheet.Modified, TakeSnapshot, seesChanges: false);
+        sheet.DocumentLoaded += (_, _) => { title = null; ShowTitle(); Autosave.Changed(); };
+        sheet.EmptyDocumentCreated += (_, _) => { title = null; ShowTitle(); Autosave.Changed(); };
+        sheet.ModifiedChanged += (_, _) => { ShowTitle(); Autosave.Changed(); };
         ShowTitle();
-        if (path != null) Shown += (_, _) => Open(path);
+        Shown += (_, _) =>
+        {
+            if (recover) OpenRecovered(RecoveryCopy.Claim(path!));
+            else
+            {
+                if (path != null) Open(path);
+                Autosave.Offer(this, path == null ? OpenRecovered : null, sheet: true);
+            }
+            Autosave.Start();
+        };
+    }
+
+    /// <summary>
+    /// The workbook as it is, for a copy. SaveDocument would commit what is being typed in a cell, calculate a workbook that is set to
+    /// manual, and show Saving in the status bar.
+    /// </summary>
+    Snapshot TakeSnapshot()
+    {
+        var model = ((ISpreadsheetControl)sheet).InnerControl.DocumentModel;
+        var file = sheet.Options.Save.CurrentFileName;
+        var macros = sheet.Document.HasMacros;
+        var options = macros ? new XlsmDocumentExporterOptions() : new OpenXmlDocumentExporterOptions();
+        SetClipboardMode(options, true); // all it does here is leave out Saving
+        using var stream = new MemoryStream();
+        (macros ? new XlsmExporter(model, (XlsmDocumentExporterOptions)options) : new OpenXmlExporter(model, options)).Export(stream);
+        return new(stream.ToArray(), string.IsNullOrEmpty(file) ? title ?? "New spreadsheet" : Path.GetFileNameWithoutExtension(file), macros ? ".xlsm" : ".xlsx");
+    }
+
+    // Internal to DevExpress, so check it at the next upgrade.
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ClipboardMode")]
+    static extern void SetClipboardMode(DocumentExporterOptions options, bool value);
+
+    internal void OpenRecovered(RecoveryCopy? copy)
+    {
+        if (copy == null)
+        {
+            Tell("That copy is already open in another window, or it is gone.");
+            return;
+        }
+        var format = copy.Extension == ".xlsm" ? DocumentFormat.Xlsm : DocumentFormat.Xlsx;
+        var problem = "It is damaged, or its password was not given.";
+        var opened = false;
+        recovering = true;
+        sheet.DocumentLoaded += Finish;
+        try { opened = sheet.LoadDocument(copy.Read(), format); }
+        catch (Exception e) { problem = e.Message; }
+        finally { recovering = false; }
+        if (!opened)
+        {
+            sheet.DocumentLoaded -= Finish;
+            copy.Dispose();
+            sheet.CreateNewDocument();
+            Tell($"The copy of {copy.Title} could not be opened. It is still in {RecoveryCopy.Folder}\n\n{problem}");
+        }
+
+        // The control says some time after LoadDocument that it has loaded a workbook, and right after that the workbook counts as saved.
+        void Finish(object? sender, EventArgs e)
+        {
+            sheet.DocumentLoaded -= Finish;
+            BeginInvoke(() =>
+            {
+                // No current file name, so Save asks for one: the user has to compare it with the original first.
+                var options = sheet.Options.Save;
+                (options.CurrentFileName, options.CurrentFormat, options.DefaultFileName) = ("", format, copy.Title + copy.Extension);
+                title = copy.Title;
+                sheet.Modified = true;
+                ShowTitle();
+                Autosave.Own(copy);
+            });
+        }
     }
 
     /// <summary>
@@ -94,7 +178,7 @@ public sealed class SheetForm : RibbonForm
     void ShowTitle()
     {
         var file = Path.GetFileName(sheet.Options.Save.CurrentFileName);
-        Text = $"{(string.IsNullOrEmpty(file) ? "New spreadsheet" : file)}{(sheet.Modified ? "*" : "")} - Woord";
+        Text = $"{(!string.IsNullOrEmpty(file) ? file : title == null ? "New spreadsheet" : title + " (recovered)")}{(sheet.Modified ? "*" : "")} - Woord";
     }
 
     /// <summary>Offers to save unsaved work. False means: keep the file open.</summary>
@@ -164,6 +248,7 @@ public sealed class SheetForm : RibbonForm
     {
         base.OnFormClosing(e);
         if (!e.Cancel) e.Cancel = !FinishTyping() || !ConfirmClose();
+        Autosave.MayGo(!e.Cancel);
     }
 
     protected override void Dispose(bool disposing)

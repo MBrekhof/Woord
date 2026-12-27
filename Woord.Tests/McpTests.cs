@@ -20,7 +20,7 @@ static class Program
         if (args is ["--hold-copy", var settings]) // MacroFolderTests kills it
         {
             AppSettings.DefaultPath = settings;
-            using var copy = Woord.Macros.RecoveryCopy.Create([.. Enumerable.Repeat((byte)7, 100000)], "Killed");
+            using var copy = RecoveryCopy.Create([.. Enumerable.Repeat((byte)7, 100000)], "Killed", ".docx");
             Console.WriteLine("held");
             Thread.Sleep(60000);
             return;
@@ -42,6 +42,14 @@ static class Program
         if (args is ["--save", var folder])
         {
             var window = new Thread(() => SafeFileTests.SaveInWindow(folder));
+            window.SetApartmentState(ApartmentState.STA);
+            window.Start();
+            window.Join();
+            return;
+        }
+        if (args is ["--autosave", var kind, var place])
+        {
+            var window = new Thread(() => AutosaveTests.InWindow(kind, place));
             window.SetApartmentState(ApartmentState.STA);
             window.Start();
             window.Join();
