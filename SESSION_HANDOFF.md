@@ -1,6 +1,7 @@
 # Session handoff, 2026-12-27
 
-Everything is on `master` and pushed. All 374 tests pass.
+Everything is on `master` and pushed; no card is in progress. All 374 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
+are merged and hold nothing extra. `Woord/Properties/` (a ClickOnce publish profile of Visual Studio) is not in git: Martin decides on that.
 
 ## Next: IMG-002
 
@@ -26,8 +27,8 @@ Martin wants charts, AI images and outside photos in a document, in this order. 
 | MACRO-002 | `54c97ec` | `docs/macros.md`: how to write a macro, with nine examples; README |
 | DOC-002 | `6286fdd` | MIT licence |
 | CHART-001 | `10efede` | Charts in a Word document are shown, and stay when it is saved |
-| CHART-002 | the commit "CHART-002: The chat can put a real Word chart in the document" | Three chat tools: a chart from the document, a chart from the merge data, changing a chart |
-| IMG-001 | the commit "IMG-001: The chat can have a picture made and put it in the document" | A window with the description, Make, Again, Insert; button Image Model on the AI page |
+| CHART-002 | `ab7886a` | Three chat tools: a chart from the document, a chart from the merge data, changing a chart |
+| IMG-001 | `8f60fe5` | A window with the description, Make, Again, Insert; button Image Model on the AI page |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.
@@ -37,6 +38,8 @@ message by mistake; the commit after it has the right text.
 - AI-004, a question for Martin: while merged data is showing, the chat reads the filled-in values of that one record. Is that wanted?
 - AI images: Martin tried it with his Google key on 2026-12-27, in the build from before the last fixes, and it worked. Not tried: OpenAI, xAI, and
   what a real error of a provider looks like in the window.
+- The fixes after the second Gemini review of IMG-001 were tested but read by no reviewer; they are listed in
+  `docs/reviews/2026-12-27-img-001/round-2-implementation-decisions.md`.
 - AI images, decided by Claude and open for a veto: see Filled in (Claude) in `docs/plans/2026-12-27-images-design.md`.
 - Charts, decided by Claude and open for a veto: see the last part of `docs/plans/2026-12-27-charts.md`.
 - The chart fixes after the second Gemini review (about 100 lines) were read by no reviewer; they are listed at the end of
@@ -61,7 +64,7 @@ message by mistake; the commit after it has the right text.
   document without a word. `Form1` does it; a new way to start Woord has to do it too.
 - Charts: a change to an existing chart is not in Undo and does not set `Modified`. `Edit` in `DocumentTools.Charts.cs` changes a copy and
   swaps it in; use that for every new kind of change.
-- The fixes after the second review of IMG-001 were tested but not read by a reviewer: see `docs/reviews/2026-12-27-img-001/round-2-implementation-decisions.md`.
+- `%APPDATA%\Woord\settings.json` holds real keys of Martin (Claude and Google): never print it, overwrite it or test against it.
 - DevExpress: `InsertDocumentContent` replaces the theme of the document, outside Undo. `Section.Page` gives the paper upright, also for a landscape
   page, and equal columns come back as if there were no margins: use `DocumentTools.TextSize`.
 - LLMTornado: the message of an exception holds the headers of the request with the API key. Always go through `AiClient.Readable`. Google does not

@@ -135,7 +135,8 @@ the document. An image model of its own (`ImageProfile` in the settings), becaus
 - *The key.* LLMTornado puts the headers of a request, with the key, in the message of its exceptions. `AiClient.Readable` cuts that off,
   for the chat as well, and gives no inner exception.
 - *Place and size.* As for a chart: a paragraph of its own, one undo step. As wide as the text, but at most half its height on the page. The
-  place is looked up before the window opens, so nobody pays for a picture that has nowhere to go, and again after it.
+  place is looked up before the window opens, so nobody pays for a picture that has nowhere to go, and again after it. The picture goes straight
+  into the document: by way of a document of its own, DevExpress would replace the theme of this one, outside Undo.
 - *Models.* LLMTornado 3.8.87 cannot use `gemini-nano-banana-3` yet, and sends an empty request to other providers than these three.
 
 Order: D6/D7 PDF, D5 mail merge, D1/D2 AI, D3 chat, D4 MCP, D8 Excel.
