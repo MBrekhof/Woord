@@ -115,17 +115,7 @@ public sealed partial class DocumentTools
     {
         numbers.Check(kind);
         var document = editor.Document;
-        Paragraph paragraph;
-        if (atEnd || !string.IsNullOrEmpty(after)) paragraph = FindParagraph(after, atEnd, out var problem) ?? throw new ChartException(problem);
-        else
-        {
-            var caret = document.CaretPosition;
-            var part = caret.BeginUpdateDocument();
-            var inText = part.GetSubDocumentType() == SubDocumentType.Main;
-            caret.EndUpdateDocument(part);
-            if (!inText) throw new ChartException("The cursor is in a header, footer or text box, where a chart cannot go. Use after or at_end.");
-            paragraph = document.Paragraphs.Get(caret);
-        }
+        var paragraph = Place(after, atEnd, "a chart", out var problem) ?? throw new ChartException(problem);
         // Made in a document of its own, so that nothing is left here when it fails. That gets the theme of this one.
         using var other = new RichEditDocumentServer();
         other.LoadDocument(document.GetOpenXmlBytes(document.CreateRange(paragraph.Range.End.ToInt() - 1, 1)), DocumentFormat.OpenXml);
@@ -133,29 +123,15 @@ public sealed partial class DocumentTools
         shape.TextWrapping = TextWrappingType.InLineWithText;
         WordChart.Fill(shape, numbers);
         WordChart.SetTitle(shape, title);
-        // ponytail: a table cell may be narrower still; Word makes the cell wider then.
-        var section = document.GetSection(paragraph.Range.Start);
-        var width = section.Columns.GetColumns() is { Count: > 1 } columns ? columns.Min(c => c.Width) : section.Page.Width - section.Margins.Left - section.Margins.Right;
+        var width = TextSize(paragraph).Width;
         if (width > 0 && shape.Size.Width > width) shape.Size = new SizeF(width, shape.Size.Height * width / shape.Size.Width);
 
         var place = 0;
         Change(document, () =>
         {
-            if (paragraph.Range.Length > 1) // an empty paragraph is where the chart can go
-            {
-                var end = paragraph.Range.End.ToInt() - 1;
-                document.InsertText(document.CreatePosition(end), "\r\n");
-                paragraph = document.Paragraphs.Get(document.CreatePosition(end + 1));
-            }
-            if (paragraph.IsInList) document.Paragraphs.RemoveNumberingFromParagraph(paragraph);
-            if (paragraph.OutlineLevel > 0)
-            {
-                paragraph.Style = document.ParagraphStyles[0]; // the one that all others come from
-                paragraph.OutlineLevel = 0;
-            }
-            paragraph.LineSpacingType = ParagraphLineSpacing.Single; // a fixed height would cut the chart off
-            place = paragraph.Range.Start.ToInt();
-            document.InsertDocumentContent(paragraph.Range.Start, shape.Range);
+            var own = OwnParagraph(paragraph).Range.Start;
+            place = own.ToInt();
+            document.InsertDocumentContent(own, shape.Range);
         });
         return Charts().FindIndex(c => c.Range.Start.ToInt() == place) + 1;
     }

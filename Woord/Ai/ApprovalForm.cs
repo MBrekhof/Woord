@@ -68,7 +68,7 @@ public sealed class ApprovalForm : XtraForm
         Shown += (_, _) => arguments.DeselectAll();
     }
 
-    static string OneLine(string text) => Unmasked(string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
+    internal static string OneLine(string text) => Unmasked(string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
 
     /// <summary>Writes characters that cannot be seen, or that turn the text around, as \uXXXX: they could carry text out unnoticed.</summary>
     internal static string Unmasked(string text)

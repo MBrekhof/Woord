@@ -23,6 +23,9 @@ public sealed class AppSettings
 
     [JsonIgnore] public AiProfile? AiProfile => AiProfiles.Find(p => p.Name == ActiveAiProfile) ?? AiProfiles.FirstOrDefault();
 
+    /// <summary>The model that makes pictures; null when there is none.</summary>
+    public AiProfile? ImageProfile { get; set; }
+
     public List<McpServerSettings> McpServers { get; set; } = [];
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };

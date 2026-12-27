@@ -59,7 +59,7 @@ public sealed class AiProfile
     {
         var result = await CreateApi().Models.GetModelsSafe(Provider, cancellation);
         cancellation.ThrowIfCancellationRequested();
-        if (result.Exception != null) throw AiClient.Readable(result.Exception);
+        if (result.Exception != null) throw AiClient.Readable(result.Exception, ApiKey);
         return [.. (result.Data ?? []).Select(m => m.Id).Where(id => !string.IsNullOrEmpty(id)).Distinct().Order(StringComparer.OrdinalIgnoreCase)];
     }
 }

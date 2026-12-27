@@ -39,11 +39,12 @@ namespace Woord
                 if (modelChoice.EditValue is not string name || name == settings.ActiveAiProfile) return;
                 SaveSettings(s => s.ActiveAiProfile = name);
             };
+            var pictures = Button("Image Model", "icon%20builder/actions_image;Svg", "Choose the model that makes pictures for the chat, and fill in its API key", ShowImageSettings);
             var servers = Button("MCP Servers", "dashboards/servermode;Svg", "Give the chat tools of MCP servers, to look things up outside the document", ShowMcpSettings);
             var hint = new BarStaticItem { Caption = "Select text and right-click it to proofread,\r\ntranslate, summarize or rewrite it." };
 
             var page = new RibbonPage("AI");
-            foreach (var (text, items) in new (string, BarItem[])[] { ("Assistant", [chatButton]), ("Model", [modelChoice, setup]), ("Tools", [servers]), ("In the Text", [hint]) })
+            foreach (var (text, items) in new (string, BarItem[])[] { ("Assistant", [chatButton]), ("Model", [modelChoice, setup, pictures]), ("Tools", [servers]), ("In the Text", [hint]) })
             {
                 var group = new RibbonPageGroup(text) { CaptionButtonVisible = DevExpress.Utils.DefaultBoolean.False };
                 group.ItemLinks.AddRange(items);
@@ -101,6 +102,21 @@ namespace Woord
             ShowModels();
         }
 
+        void ShowImageSettings()
+        {
+            if (!ReloadSettings()) return;
+            using var form = new ImageSettingsForm(settings.ImageProfile, settings.AiProfiles);
+            if (form.ShowDialog(this) == DialogResult.OK) SaveSettings(s => s.ImageProfile = form.Profile);
+        }
+
+        MadeImage? MakeImage(string description, ImageShape shape, CancellationToken cancellation)
+        {
+            cancellation.ThrowIfCancellationRequested(); // Stop may have come while this was waiting its turn
+            if (settings.ImageProfile is not { } profile || ImageMaker.Problem(profile) != null)
+                throw new ImageException("No image model has been set up yet. The user can do that on the AI page, under Image Model.");
+            return ImageForm.Ask(this, description, shape, profile, cancellation);
+        }
+
         void ShowMcpSettings()
         {
             if (!ReloadSettings()) return;
@@ -120,7 +136,7 @@ namespace Woord
             }
             if (chat == null)
             {
-                chat = new ChatPanel(ai, new DocumentTools(richEditControl, () => records), mcp, MacroTool.Create(ProposeMacro)) { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(380) };
+                chat = new ChatPanel(ai, new DocumentTools(richEditControl, () => records, MakeImage), mcp, MacroTool.Create(ProposeMacro)) { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(380) };
                 chatSplitter = new SplitterControl { Dock = DockStyle.Right };
                 Controls.Add(chatSplitter);
                 Controls.Add(chat);

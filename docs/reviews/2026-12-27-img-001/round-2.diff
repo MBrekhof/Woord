@@ -1,0 +1,1286 @@
+diff --git a/Woord.Tests/AiClientTests.cs b/Woord.Tests/AiClientTests.cs
+index f8969b3..8823ef4 100644
+--- a/Woord.Tests/AiClientTests.cs
++++ b/Woord.Tests/AiClientTests.cs
+@@ -74,6 +74,18 @@ public class AiClientTests
+         Assert.Equal("The model some-model does not exist", error.Message);
+     }
+ 
++    [Theory]
++    [InlineData(true)]
++    [InlineData(false)]
++    public async Task Never_shows_the_key(bool streaming)
++    {
++        using var model = new FakeModel(_ => new(Status: 502, Raw: "<html>Bad gateway</html>"));
++        var client = new AiClient(() => Profile(model));
++        var error = await Assert.ThrowsAnyAsync<Exception>(async () => { if (streaming) await client.GetStreamingResponseAsync("hi").ToListAsync(); else await client.GetResponseAsync("hi"); });
++        Assert.Contains("Bad gateway", error.Message);
++        Assert.DoesNotContain("key-123", error.ToString());
++    }
++
+     [Fact]
+     public async Task Stops_when_asked()
+     {
+diff --git a/Woord.Tests/DocumentToolsTests.cs b/Woord.Tests/DocumentToolsTests.cs
+index 2646569..6c0cac5 100644
+--- a/Woord.Tests/DocumentToolsTests.cs
++++ b/Woord.Tests/DocumentToolsTests.cs
+@@ -18,7 +18,7 @@ public class DocumentToolsTests
+     }
+ 
+     /// <summary>Runs on a UI thread with a message loop, and calls the tools from a worker thread, as the chat does.</summary>
+-    internal static void With(string text, Func<RichEditControl, Func<string, object?, string>, Task> test, DataTable? records = null)
++    internal static void With(string text, Func<RichEditControl, Func<string, object?, string>, Task> test, DataTable? records = null, Func<string, ImageShape, CancellationToken, MadeImage?>? image = null)
+     {
+         Exception? failure = null;
+         var thread = new Thread(() =>
+@@ -32,7 +32,7 @@ public class DocumentToolsTests
+                 {
+                     editor.Document.Text = text;
+                     editor.ClearUndo();
+-                    var tools = new DocumentTools(editor, () => records ?? Records()).Functions().ToDictionary(f => f.Name);
++                    var tools = new DocumentTools(editor, () => records ?? Records(), image).Functions().ToDictionary(f => f.Name);
+                     await test(editor, (name, arguments) =>
+                     {
+                         var call = Task.Run(async () => (await tools[name].InvokeAsync(new AIFunctionArguments(
+@@ -340,7 +340,7 @@ public class DocumentToolsTests
+ 
+     [Fact]
+     public void Every_parameter_has_one_type() => With("", async (editor, call) =>
+-        Assert.DoesNotContain("null", string.Concat(new DocumentTools(editor, Records).Functions().Select(f => f.JsonSchema.GetProperty("properties").ToString().Replace("\"default\": null", "")))));
++        Assert.DoesNotContain("null", string.Concat(new DocumentTools(editor, Records, (_, _, _) => null).Functions().Select(f => f.JsonSchema.GetProperty("properties").ToString().Replace("\"default\": null", "")))));
+ 
+     [Fact]
+     public void Leaves_a_read_only_document_alone() => With("One.", async (editor, call) =>
+diff --git a/Woord.Tests/FakeModel.cs b/Woord.Tests/FakeModel.cs
+index 3b52e6d..9a9ba42 100644
+--- a/Woord.Tests/FakeModel.cs
++++ b/Woord.Tests/FakeModel.cs
+@@ -8,8 +8,8 @@ namespace Woord.Tests;
+ /// <summary>A language model on this computer that speaks the OpenAI protocol and answers with what the test prepared.</summary>
+ public sealed class FakeModel : IDisposable
+ {
+-    /// <summary>One answer: text, or a call of a tool.</summary>
+-    public sealed record Reply(string Text = "", string Tool = "", object? Arguments = null, int Status = 200, int DelayPerWord = 0, bool BreaksOff = false);
++    /// <summary>One answer: text, a call of a tool, or a body as it is.</summary>
++    public sealed record Reply(string Text = "", string Tool = "", object? Arguments = null, int Status = 200, int DelayPerWord = 0, bool BreaksOff = false, string? Raw = null);
+ 
+     readonly HttpListener listener = new();
+     readonly Func<JsonNode, Reply> answer;
+@@ -56,7 +56,7 @@ public sealed class FakeModel : IDisposable
+     {
+         var text = await new StreamReader(context.Request.InputStream).ReadToEndAsync();
+         var body = text.Length == 0 ? null : JsonNode.Parse(text);
+-        lock (Requests) Requests.Add((context.Request.Url!.AbsolutePath, context.Request.Headers["Authorization"] ?? "", body));
++        lock (Requests) Requests.Add((context.Request.Url!.AbsolutePath, context.Request.Headers["Authorization"] ?? context.Request.QueryString["key"] ?? "", body));
+         var response = context.Response;
+         response.ContentType = "application/json";
+         using var output = new StreamWriter(response.OutputStream, new UTF8Encoding(false)) { AutoFlush = true };
+@@ -68,6 +68,12 @@ public sealed class FakeModel : IDisposable
+ 
+         var reply = answer(body);
+         response.StatusCode = reply.Status;
++        if (reply.Raw != null)
++        {
++            if (reply.DelayPerWord > 0) await Task.Delay(reply.DelayPerWord);
++            await output.WriteAsync(reply.Raw);
++            return;
++        }
+         if (reply.Status != 200)
+         {
+             await output.WriteAsync(JsonSerializer.Serialize(new { error = new { message = reply.Text } }));
+diff --git a/Woord.Tests/ImageMakerTests.cs b/Woord.Tests/ImageMakerTests.cs
+new file mode 100644
+index 0000000..01ce4d4
+--- /dev/null
++++ b/Woord.Tests/ImageMakerTests.cs
+@@ -0,0 +1,135 @@
++using System.Drawing;
++using System.Drawing.Imaging;
++using System.Text.Json;
++using LlmTornado;
++using LlmTornado.Code;
++using Woord.Ai;
++
++namespace Woord.Tests;
++
++/// <summary>What goes to the provider of the image model, and what comes back, against a server on this computer.</summary>
++public class ImageMakerTests
++{
++    const string Key = "key-1234567890";
++
++    internal static byte[] Picture(int width = 48, int height = 32, bool png = false, Color? color = null)
++    {
++        using var bitmap = new Bitmap(width, height);
++        using (var graphics = Graphics.FromImage(bitmap)) graphics.Clear(color ?? Color.SteelBlue);
++        using var stream = new MemoryStream();
++        bitmap.Save(stream, png ? ImageFormat.Png : ImageFormat.Jpeg);
++        return stream.ToArray();
++    }
++
++    static string Answer(LLmProviders provider, string base64) => provider == LLmProviders.Google
++        ? JsonSerializer.Serialize(new { candidates = new[] { new { content = new { parts = new object[] { new { text = "Here it is" }, new { inlineData = new { mimeType = "image/png", data = base64 } } } } } } })
++        : JsonSerializer.Serialize(new { created = 1, data = new[] { new { b64_json = base64 } } });
++
++    static AiProfile Profile(LLmProviders provider) => new() { Provider = provider, Model = ImageMaker.Models.First(m => m.Provider == provider).Models[0], ApiKey = Key };
++
++    static Task<byte[]> Make(FakeModel server, LLmProviders provider, ImageShape shape = ImageShape.Landscape, CancellationToken cancellation = default)
++    {
++        var profile = Profile(provider);
++        var api = profile.CreateApi();
++        api.ApiUrlFormat = server.Url + "/{1}";
++        if (provider == LLmProviders.Google) api.GetProvider(provider).UrlResolver = (_, _, _) => server.Url + "/{0}{1}"; // it does not look at the format
++        return ImageMaker.MakeAsync(profile, "A \"calm\" harbour", shape, cancellation, api);
++    }
++
++    [Theory]
++    [InlineData(LLmProviders.OpenAi, "/v1/images/generations", "\"size\":\"1024x1024\"", "\"size\":\"1536x1024\"", "\"size\":\"1024x1536\"")]
++    [InlineData(LLmProviders.XAi, "/v1/images/generations", "\"aspect_ratio\":\"1:1\"", "\"aspect_ratio\":\"3:2\"", "\"aspect_ratio\":\"2:3\"")]
++    [InlineData(LLmProviders.Google, "/v1/models/gemini-nano-banana-2.1:generateContent", "\"aspectRatio\":\"1:1\"", "\"aspectRatio\":\"3:2\"", "\"aspectRatio\":\"2:3\"")]
++    public async Task Asks_every_provider_for_one_picture(LLmProviders provider, string path, params string[] shapes)
++    {
++        var picture = Picture(png: true);
++        using var server = new FakeModel(_ => new(Raw: Answer(provider, Convert.ToBase64String(picture))));
++        foreach (var shape in Enum.GetValues<ImageShape>())
++        {
++            Assert.Equal(picture, await Make(server, provider, shape));
++            var (asked, key, body) = server.Requests[^1];
++            Assert.Equal(path, asked);
++            Assert.EndsWith(Key, key);
++            var json = body!.ToJsonString(new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
++            Assert.Contains("A \\\"calm\\\" harbour", json);
++            Assert.Contains(shapes[(int)shape], json);
++            if (provider != LLmProviders.Google) Assert.Equal((Profile(provider).Model, 1), ((string?)body["model"], (int?)body["n"]));
++            if (provider == LLmProviders.OpenAi) Assert.Equal("jpeg", (string?)body["output_format"]);
++            if (provider == LLmProviders.XAi) Assert.Equal("b64_json", (string?)body["response_format"]);
++        }
++        Assert.Equal(3, server.Requests.Count);
++    }
++
++    [Theory]
++    [InlineData(LLmProviders.OpenAi)]
++    [InlineData(LLmProviders.XAi)]
++    [InlineData(LLmProviders.Google)]
++    public async Task Says_what_went_wrong_without_the_key(LLmProviders provider)
++    {
++        async Task<string> Error(FakeModel.Reply reply)
++        {
++            using var server = new FakeModel(_ => reply);
++            var error = await Assert.ThrowsAnyAsync<Exception>(() => Make(server, provider));
++            Assert.DoesNotContain(Key, error.ToString());
++            Assert.DoesNotContain("Bearer", error.ToString());
++            return error.Message;
++        }
++        Assert.Equal("Your organization must be verified", await Error(new("Your organization must be verified", Status: 403)));
++        Assert.StartsWith("Wrong key: ", await Error(new($"Wrong key: {Key}", Status: 400)));
++        Assert.Contains("<html>Bad gateway</html>", await Error(new(Status: 502, Raw: "<html>Bad gateway</html>")));
++        const string none = "The provider made no picture. It may have refused the description.", odd = "The provider sent something that is not a picture.";
++        Assert.Equal(none, await Error(new(Raw: "{\"data\":[]}")));
++        Assert.Equal(none, await Error(new(Raw: "{\"candidates\":[{\"finishReason\":\"IMAGE_SAFETY\"}]}")));
++        Assert.Equal(none, await Error(new(Raw: "{\"promptFeedback\":{\"blockReason\":\"PROHIBITED_CONTENT\"}}")));
++        foreach (var data in new[] { "no base64!", Convert.ToBase64String("<svg/>"u8), Convert.ToBase64String(Picture()[..40]), Convert.ToBase64String(Picture(png: true)[..20]) })
++            Assert.Equal(odd, await Error(new(Raw: Answer(provider, data))));
++    }
++
++    [Fact]
++    public async Task Does_not_follow_an_address()
++    {
++        FakeModel? server = null;
++        using var own = server = new FakeModel(_ => new(Raw: $"{{\"data\":[{{\"url\":\"{server!.Url}/picture.png\"}}]}}"));
++        var error = await Assert.ThrowsAnyAsync<Exception>(() => Make(server, LLmProviders.XAi));
++        Assert.StartsWith("The provider made no picture.", error.Message);
++        Assert.Single(server.Requests);
++    }
++
++    [Fact]
++    public async Task Stops_when_asked()
++    {
++        using var server = new FakeModel(_ => new(DelayPerWord: 20000, Raw: "{}"));
++        using var stop = new CancellationTokenSource(300);
++        var watch = System.Diagnostics.Stopwatch.StartNew();
++        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Make(server, LLmProviders.OpenAi, cancellation: stop.Token));
++        Assert.True(watch.ElapsedMilliseconds < 5000);
++    }
++
++    [Fact]
++    public void Knows_which_models_it_can_use()
++    {
++        foreach (var (provider, models) in ImageMaker.Models)
++            foreach (var model in models)
++                Assert.Null(ImageMaker.Problem(new() { Provider = provider, Model = model, ApiKey = Key }));
++        Assert.Equal("Woord cannot use this model yet. Choose one from the list.", ImageMaker.Problem(new() { Provider = LLmProviders.Google, Model = "gemini-nano-banana-3", ApiKey = Key }));
++        Assert.Equal("Fill in the API key.", ImageMaker.Problem(new() { Provider = LLmProviders.Google, Model = "gemini-nano-banana-2.1" }));
++        Assert.Equal("Choose a model.", ImageMaker.Problem(new() { Provider = LLmProviders.OpenAi, ApiKey = Key }));
++        Assert.NotNull(ImageMaker.Problem(new() { Provider = LLmProviders.Anthropic, Model = "x", ApiKey = Key }));
++    }
++
++    [Fact]
++    public void Settings_keep_the_image_model()
++    {
++        var folder = Directory.CreateTempSubdirectory("woord");
++        try
++        {
++            var path = Path.Combine(folder.FullName, "settings.json");
++            new AppSettings().Save(path);
++            Assert.Null(AppSettings.Load(path).ImageProfile);
++            AppSettings.Update(s => s.ImageProfile = Profile(LLmProviders.Google), path);
++            var profile = AppSettings.Load(path).ImageProfile!;
++            Assert.Equal((LLmProviders.Google, "gemini-nano-banana-2.1", Key), (profile.Provider, profile.Model, profile.ApiKey));
++        }
++        finally { folder.Delete(recursive: true); }
++    }
++}
+diff --git a/Woord.Tests/ImageToolsTests.cs b/Woord.Tests/ImageToolsTests.cs
+new file mode 100644
+index 0000000..dfaded8
+--- /dev/null
++++ b/Woord.Tests/ImageToolsTests.cs
+@@ -0,0 +1,336 @@
++using System.Drawing;
++using DevExpress.XtraRichEdit;
++using DevExpress.XtraRichEdit.API.Native;
++using LlmTornado.Code;
++using Woord.Ai;
++using Shape = DevExpress.XtraRichEdit.API.Native.Shape;
++
++namespace Woord.Tests;
++
++/// <summary>The tool that puts a picture in the document, as the model calls it. The window is played by the test.</summary>
++public class ImageToolTests
++{
++    sealed class Window
++    {
++        public readonly List<(string Description, ImageShape Shape)> Asked = [];
++        public Func<MadeImage?> Answer = () => new(ImageMakerTests.Picture(1536, 1024), "A harbour");
++        public MadeImage? Ask(string description, ImageShape shape, CancellationToken cancellation)
++        {
++            Asked.Add((description, shape));
++            return Answer();
++        }
++    }
++
++    static void With(string text, Func<RichEditControl, Func<string, object?, string>, Window, Task> test)
++    {
++        var window = new Window();
++        DocumentToolsTests.With(text, (editor, call) => test(editor, call, window), image: window.Ask);
++    }
++
++    static string Read(RichEditControl editor) => string.Join("|", editor.Document.Paragraphs.Select(p =>
++        (p.OutlineLevel > 0 ? "# " : p.IsInList ? "- " : "") + editor.Document.GetText(p.Range, new DevExpress.XtraRichEdit.Export.PlainTextDocumentExporterOptions { ExportBulletsAndNumbering = false }).Trim() + string.Concat(editor.Document.Shapes.Get(p.Range).Select(_ => "[picture]"))));
++
++    static Shape Picture(RichEditControl editor) => Assert.Single(editor.Document.Shapes);
++
++    [Fact]
++    public void Goes_where_it_is_asked_in_one_step() => With("Head\r\nItem\r\n\r\nLast", async (editor, call, window) =>
++    {
++        var document = editor.Document;
++        call("replace_text", new { find = "Head", replacement = "# Head" });
++        call("replace_text", new { find = "Item", replacement = "- Item" });
++        document.Paragraphs[3].LineSpacingType = ParagraphLineSpacing.Exactly;
++        document.Paragraphs[3].LineSpacing = 40;
++        const string start = "# Head|- Item||Last", description = "A harbour";
++        void Insert(object where, string expected)
++        {
++            editor.ClearUndo();
++            editor.Modified = false;
++            Assert.Equal("Inserted.", call("insert_image", where));
++            Assert.Equal(expected, Read(editor));
++            Assert.True(editor.Modified);
++            var paragraph = document.Paragraphs.Get(Picture(editor).Range.Start);
++            Assert.Equal((ParagraphLineSpacing.Single, 0, false), (paragraph.LineSpacingType, paragraph.OutlineLevel, paragraph.IsInList));
++            editor.Undo();
++            Assert.Equal(start, Read(editor));
++            Assert.False(editor.CanUndo);
++            editor.Redo();
++            Assert.Equal((expected, "A harbour"), (Read(editor), Picture(editor).AltText));
++            editor.Undo();
++        }
++        Insert(new { description, after = "Head" }, "# Head|[picture]|- Item||Last");
++        Insert(new { description, after = "Item" }, "# Head|- Item|[picture]||Last");
++        Insert(new { description, at_end = true }, "# Head|- Item||Last|[picture]");
++        document.CaretPosition = document.CreatePosition(2);
++        Insert(new { description }, "# Head|[picture]|- Item||Last");
++        document.CaretPosition = document.Paragraphs[2].Range.Start;
++        Insert(new { description }, "# Head|- Item|[picture]|Last");
++    });
++
++    [Theory]
++    [InlineData(ImageShape.Landscape, 1536, 1024)]
++    [InlineData(ImageShape.Portrait, 1024, 1536)]
++    [InlineData(ImageShape.Square, 1024, 1024)]
++    public void Fits_the_text_and_half_the_page(ImageShape shape, int width, int height) => With("One.", async (editor, call, window) =>
++    {
++        window.Answer = () => new(ImageMakerTests.Picture(width, height), "A harbour");
++        var section = editor.Document.Sections[0];
++        (section.Page.Width, section.Page.Height) = (section.Margins.Left + section.Margins.Right + 1500, section.Margins.Top + section.Margins.Bottom + 2400);
++        Assert.Equal("Inserted.", call("insert_image", new { description = "x", shape = $" {shape} ".ToLowerInvariant() }));
++        Assert.Equal(("x", shape), Assert.Single(window.Asked));
++        var size = Picture(editor).Size;
++        var expected = shape switch { ImageShape.Landscape => (1500, 1000), ImageShape.Portrait => (800, 1200), _ => (1200, 1200) };
++        Assert.Equal(expected, ((int)Math.Round(size.Width), (int)Math.Round(size.Height)));
++        // and in columns
++        editor.Undo();
++        var columns = section.Columns.CreateUniformColumns(section.Page, 100, 2);
++        foreach (var column in columns) column.Width = 600;
++        section.Columns.SetColumns(columns);
++        Assert.Equal("Inserted.", call("insert_image", new { description = "x" }));
++        Assert.Equal(600, (int)Math.Round(Picture(editor).Size.Width));
++    });
++
++    [Fact]
++    public void Is_in_the_saved_document() => With("One.", async (editor, call, window) =>
++    {
++        var picture = window.Answer()!;
++        call("insert_image", new { description = "x", after = "One." });
++        using var stream = new MemoryStream();
++        editor.SaveDocument(stream, DocumentFormat.OpenXml);
++        stream.Position = 0;
++        using var other = new RichEditDocumentServer();
++        other.LoadDocument(stream, DocumentFormat.OpenXml);
++        Assert.Equal("A harbour", Assert.Single(other.Document.Shapes).AltText);
++        using var zip = new System.IO.Compression.ZipArchive(stream);
++        using var media = Assert.Single(zip.Entries, e => e.FullName.Contains("media/")).Open();
++        using var saved = new MemoryStream();
++        media.CopyTo(saved);
++        Assert.Equal(picture.Data, saved.ToArray());
++    });
++
++    [Fact]
++    public void Refuses_before_the_window_opens() => With("One.\r\nOne.", async (editor, call, window) =>
++    {
++        const string description = "A harbour";
++        Assert.StartsWith("Error: the shape", call("insert_image", new { description, shape = "round" }));
++        Assert.StartsWith("Error: the shape", call("insert_image", new { description, shape = "7" }));
++        Assert.StartsWith("Error: the description is empty", call("insert_image", new { description = " " }));
++        Assert.StartsWith("Error: the description has 2001 characters", call("insert_image", new { description = new string('x', 2001) }));
++        Assert.Equal("Error: the text to insert after is not in the document.", call("insert_image", new { description, after = "Nowhere" }));
++        Assert.Contains("occurs 2 times", call("insert_image", new { description, after = "One." }));
++        var header = editor.Document.Sections[0].BeginUpdateHeader();
++        header.AppendText("x");
++        editor.Document.Sections[0].EndUpdateHeader(header);
++        editor.Document.ChangeActiveDocument(header);
++        Assert.Equal("Error: The cursor is in a header, footer or text box, where a picture cannot go. Use after or at_end.", call("insert_image", new { description }));
++        editor.Document.ChangeActiveDocument(editor.Document);
++        editor.ReadOnly = true;
++        Assert.Equal("Error: the document cannot be changed right now.", call("insert_image", new { description }));
++        Assert.Empty(window.Asked);
++    });
++
++    [Fact]
++    public void Leaves_the_document_alone_without_a_picture() => With("One.", async (editor, call, window) =>
++    {
++        editor.Modified = false;
++        string Answer(Func<MadeImage?> answer)
++        {
++            window.Answer = answer;
++            return call("insert_image", new { description = "x", after = "One." });
++        }
++        Assert.StartsWith("The user closed the window without a picture.", Answer(() => null));
++        Assert.Equal("Error: No image model.", Answer(() => throw new ImageException("No image model.")));
++        // What an unexpected exception says stays here: it could hold anything.
++        Assert.Equal("Error: that did not work (InvalidOperationException). The document has not changed.", Answer(() => throw new InvalidOperationException("Bearer key-123")));
++        Assert.StartsWith("Error: that did not work", Answer(() => new([1, 2, 3], "x")));
++        Assert.Equal(("One.", false, false), (Read(editor), editor.CanUndo, editor.Modified));
++        // What changed while the window was open
++        Assert.Equal("Error: the text to insert after is not in the document.", Answer(() => { editor.Document.Text = "Two."; return new(ImageMakerTests.Picture(), "x"); }));
++        window.Answer = () => { editor.ReadOnly = true; return new(ImageMakerTests.Picture(), "x"); };
++        Assert.Equal("Error: the document cannot be changed right now.", call("insert_image", new { description = "x" }));
++        Assert.Equal("Two.", Read(editor));
++    });
++
++    [Fact]
++    public void Is_only_there_with_an_image_model() => DocumentToolsTests.With("", async (editor, call) =>
++        Assert.DoesNotContain(new DocumentTools(editor, () => null).Functions(), f => f.Name == "insert_image"));
++}
++
++/// <summary>The windows for the picture and for the image model.</summary>
++public class ImageFormTests
++{
++    /// <summary>One request, that the test answers when it wants.</summary>
++    sealed record Request(string Description, ImageShape Shape, CancellationToken Cancellation, TaskCompletionSource<byte[]> Answer);
++
++    static void With(string text, Func<ImageForm, List<Request>, Task> test)
++    {
++        Exception? failure = null;
++        var thread = new Thread(() =>
++        {
++            List<Request> requests = [];
++            using var form = new ImageForm(text, ImageShape.Portrait, "some-model (Google)", (d, s, c) =>
++            {
++                requests.Add(new(d, s, c, new()));
++                return requests[^1].Answer.Task;
++            }) { ShowInTaskbar = false, Opacity = 0 };
++            form.Shown += async (_, _) =>
++            {
++                try { await test(form, requests); }
++                catch (Exception e) { failure = e; }
++                form.Close();
++            };
++            Application.Run(form);
++        });
++        thread.SetApartmentState(ApartmentState.STA);
++        thread.Start();
++        thread.Join();
++        if (failure != null) throw new Exception(failure.Message, failure);
++    }
++
++    static (string Make, bool Insert) Buttons(ImageForm form) => (form.make.Text, form.insert.Enabled);
++
++    static void IsResult(ImageForm form, byte[] data, string description)
++    {
++        Assert.Equal(data, form.Result!.Data);
++        Assert.Equal(description, form.Result.Description);
++    }
++
++    static byte[] Red => ImageMakerTests.Picture(color: Color.Red);
++    static byte[] Blue => ImageMakerTests.Picture(color: Color.Blue);
++
++    [Fact]
++    public void Sends_nothing_before_make_and_then_what_is_in_the_box() => With("A  harbour\n\n\n\u200bat dawn", async (form, requests) =>
++    {
++        await Task.Delay(50);
++        Assert.Empty(requests);
++        Assert.Equal(("A harbour \\u200Bat dawn", ("Make", false)), (form.description.Text, Buttons(form)));
++        Assert.Equal((0, 0, null as IButtonControl), (form.description.SelectionStart, form.description.SelectionLength, form.AcceptButton));
++        Assert.Contains("some-model (Google)", form.status.Text);
++        form.description.Text = " ";
++        form.make.PerformClick();
++        Assert.Empty(requests);
++        form.description.Text = " A storm ";
++        form.shape.SelectedIndex = (int)ImageShape.Square;
++        form.make.PerformClick();
++        Assert.Equal(("A storm", ImageShape.Square), (requests.Single().Description, requests[0].Shape));
++        Assert.Equal(("Stop", false), Buttons(form));
++        form.description.Text = "Typed while it was being made";
++        requests[0].Answer.SetResult(Red);
++        await Task.Delay(50);
++        Assert.Equal(("Again", true), Buttons(form));
++        form.insert.PerformClick();
++        IsResult(form, Red, "A storm");
++    });
++
++    [Fact]
++    public void Again_replaces_the_picture_and_an_error_does_not() => With("A harbour", async (form, requests) =>
++    {
++        form.make.PerformClick();
++        requests[0].Answer.SetResult(Red);
++        await Task.Delay(50);
++        form.description.Text = "Another harbour";
++        form.make.PerformClick();
++        Assert.Equal(("Stop", false), Buttons(form)); // no Insert of the old one while the new one comes in
++        requests[1].Answer.SetException(new Exception("Out of credit"));
++        await Task.Delay(50);
++        Assert.Equal(("Out of credit", ("Again", true)), (form.status.Text, Buttons(form)));
++        form.make.PerformClick();
++        requests[2].Answer.SetResult(Blue);
++        await Task.Delay(50);
++        form.insert.PerformClick();
++        IsResult(form, Blue, "Another harbour");
++    });
++
++    [Fact]
++    public void A_late_answer_after_stop_changes_nothing() => With("A harbour", async (form, requests) =>
++    {
++        form.make.PerformClick();
++        form.make.PerformClick(); // Stop
++        Assert.True(requests.Single().Cancellation.IsCancellationRequested);
++        Assert.Equal(("Stopped.", ("Make", false)), (form.status.Text, Buttons(form)));
++        form.make.PerformClick();
++        requests[0].Answer.SetResult(Red);
++        await Task.Delay(50);
++        Assert.Equal(("Stop", false), Buttons(form)); // the second one is still on its way
++        Assert.False(requests[1].Cancellation.IsCancellationRequested);
++        requests[1].Answer.SetResult(Blue);
++        await Task.Delay(50);
++        form.insert.PerformClick();
++        IsResult(form, Blue, "A harbour");
++    });
++
++    [Fact]
++    public void Closing_stops_the_request()
++    {
++        List<Request> made = [];
++        ImageForm? closed = null;
++        With("A harbour", async (form, requests) =>
++        {
++            (made, closed) = (requests, form);
++            form.make.PerformClick();
++            form.Close();
++            Assert.True(requests.Single().Cancellation.IsCancellationRequested);
++            requests[0].Answer.SetResult(Red);
++            await Task.Yield();
++        });
++        Assert.Null(closed!.Result);
++    }
++
++    [Fact]
++    public void Closes_when_the_chat_is_stopped_from_outside()
++    {
++        DialogResult? answer = null;
++        var thread = new Thread(() =>
++        {
++            using var stop = new CancellationTokenSource(300);
++            using var form = new ImageForm("A harbour", ImageShape.Square, "m", (_, _, _) => throw new InvalidOperationException()) { Opacity = 0 };
++            form.CloseWhen(stop.Token);
++            answer = form.ShowDialog();
++        });
++        thread.SetApartmentState(ApartmentState.STA);
++        thread.Start();
++        Assert.True(thread.Join(TimeSpan.FromSeconds(20)));
++        Assert.Equal(DialogResult.Cancel, answer);
++    }
++
++    [Fact]
++    public void A_key_stays_with_its_provider()
++    {
++        Exception? failure = null;
++        var thread = new Thread(() =>
++        {
++            try
++            {
++                AiProfile[] chat = [new() { Provider = LLmProviders.Anthropic, Model = "c", ApiKey = "claude-key" }, new() { Provider = LLmProviders.OpenAi, Model = "g", ApiKey = "openai-key" }];
++                using var fresh = new ImageSettingsForm(null, chat);
++                Assert.True(fresh.key.Properties.UseSystemPasswordChar);
++                Assert.Equal(("Google", "", "gemini-nano-banana-2.1"), (fresh.provider.Text, fresh.key.Text, fresh.model.Text));
++                fresh.key.Text = "google-key";
++                fresh.provider.SelectedIndex = 1;
++                Assert.Equal(("openai-key", "gpt-image-2.6-flare"), (fresh.key.Text, fresh.model.Text));
++                fresh.provider.SelectedIndex = 2;
++                Assert.Equal("", fresh.key.Text);
++
++                using var form = new ImageSettingsForm(new() { Provider = LLmProviders.OpenAi, Model = "my-own", ApiKey = "other-key" }, chat) { Opacity = 0, ShowInTaskbar = false };
++                Assert.Equal(("OpenAI", "other-key", "my-own"), (form.provider.Text, form.key.Text, form.model.Text));
++                form.Show();
++                form.model.Text = "";
++                form.ok.PerformClick();
++                Assert.Equal((DialogResult.None, "Choose a model."), (form.DialogResult, form.status.Text));
++                form.model.Text = " my-own ";
++                form.ok.PerformClick();
++                Assert.Equal((DialogResult.OK, LLmProviders.OpenAi, "other-key", "my-own"), (form.DialogResult, form.Profile!.Provider, form.Profile.ApiKey, form.Profile.Model));
++
++                using var none = new ImageSettingsForm(form.Profile, chat) { Opacity = 0, ShowInTaskbar = false };
++                none.Show();
++                none.key.Text = "";
++                none.ok.PerformClick();
++                Assert.Equal((DialogResult.OK, null), (none.DialogResult, none.Profile));
++            }
++            catch (Exception e) { failure = e; }
++        });
++        thread.SetApartmentState(ApartmentState.STA);
++        thread.Start();
++        thread.Join();
++        if (failure != null) throw new Exception(failure.Message, failure);
++    }
++}
+diff --git a/Woord/Ai/AiClient.cs b/Woord/Ai/AiClient.cs
+index 82cae35..65b8cad 100644
+--- a/Woord/Ai/AiClient.cs
++++ b/Woord/Ai/AiClient.cs
+@@ -34,7 +34,7 @@ public sealed partial class AiClient(Func<AiProfile?> active) : IChatClient
+         var (client, profile) = Inner();
+         var (prepared, preparedOptions) = Prepare(messages, options, profile);
+         try { return await client.GetResponseAsync(prepared, preparedOptions, cancellationToken); }
+-        catch (Exception e) when (!cancellationToken.IsCancellationRequested) { throw Readable(e); }
++        catch (Exception e) when (!cancellationToken.IsCancellationRequested) { throw Readable(e, profile.ApiKey); }
+     }
+ 
+     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+@@ -54,16 +54,25 @@ public sealed partial class AiClient(Func<AiProfile?> active) : IChatClient
+                     yield break;
+                 }
+             }
+-            catch (Exception e) when (!cancellationToken.IsCancellationRequested) { throw Readable(e); }
++            catch (Exception e) when (!cancellationToken.IsCancellationRequested) { throw Readable(e, profile.ApiKey); }
+             finished |= updates.Current.FinishReason != null;
+             yield return updates.Current;
+         }
+     }
+ 
+-    /// <summary>Providers answer with JSON when something is wrong; the message in it is the part to read.</summary>
+-    internal static Exception Readable(Exception e) =>
+-        Message().Matches(e.Message) is [.., var last] && JsonSerializer.Deserialize<string>(last.Groups[1].Value) is { Length: > 0 } text ? new HttpRequestException(text, e)
+-        : string.IsNullOrWhiteSpace(e.Message) ? new HttpRequestException("The provider refused the request without saying why.", e) : e;
++    /// <summary>
++    /// Providers answer with JSON when something is wrong; the message in it is the part to read. LLMTornado puts the request behind it with
++    /// all its headers, so with the API key. That is why the exception itself does not come along either.
++    /// </summary>
++    internal static Exception Readable(Exception e, string key = "")
++    {
++        var text = Request().Replace(e.Message, "");
++        if (Message().Matches(text) is [.., var last] && JsonSerializer.Deserialize<string>(last.Groups[1].Value) is { Length: > 0 } said) text = said;
++        if (key.Length >= 8) text = text.Replace(key, "***"); // a shorter one is a word for a server of one's own
++        return new HttpRequestException(string.IsNullOrWhiteSpace(text) ? "The provider refused the request without saying why." : text.Trim());
++    }
++
++    [GeneratedRegex("""\s*\bRequest: \{.*""", RegexOptions.Singleline)] private static partial Regex Request();
+ 
+     [GeneratedRegex("""\"message\"\s*:\s*("(?:[^"\\]|\\.)*")""")] private static partial Regex Message();
+ 
+diff --git a/Woord/Ai/AiProfile.cs b/Woord/Ai/AiProfile.cs
+index 08c1792..c9c63c8 100644
+--- a/Woord/Ai/AiProfile.cs
++++ b/Woord/Ai/AiProfile.cs
+@@ -59,7 +59,7 @@ public sealed class AiProfile
+     {
+         var result = await CreateApi().Models.GetModelsSafe(Provider, cancellation);
+         cancellation.ThrowIfCancellationRequested();
+-        if (result.Exception != null) throw AiClient.Readable(result.Exception);
++        if (result.Exception != null) throw AiClient.Readable(result.Exception, ApiKey);
+         return [.. (result.Data ?? []).Select(m => m.Id).Where(id => !string.IsNullOrEmpty(id)).Distinct().Order(StringComparer.OrdinalIgnoreCase)];
+     }
+ }
+diff --git a/Woord/Ai/ApprovalForm.cs b/Woord/Ai/ApprovalForm.cs
+index a66a4f3..9718ced 100644
+--- a/Woord/Ai/ApprovalForm.cs
++++ b/Woord/Ai/ApprovalForm.cs
+@@ -68,7 +68,7 @@ public sealed class ApprovalForm : XtraForm
+         Shown += (_, _) => arguments.DeselectAll();
+     }
+ 
+-    static string OneLine(string text) => Unmasked(string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
++    internal static string OneLine(string text) => Unmasked(string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
+ 
+     /// <summary>Writes characters that cannot be seen, or that turn the text around, as \uXXXX: they could carry text out unnoticed.</summary>
+     internal static string Unmasked(string text)
+diff --git a/Woord/Ai/DocumentTools.Charts.cs b/Woord/Ai/DocumentTools.Charts.cs
+index 32ee560..177c7c4 100644
+--- a/Woord/Ai/DocumentTools.Charts.cs
++++ b/Woord/Ai/DocumentTools.Charts.cs
+@@ -115,17 +115,7 @@ public sealed partial class DocumentTools
+     {
+         numbers.Check(kind);
+         var document = editor.Document;
+-        Paragraph paragraph;
+-        if (atEnd || !string.IsNullOrEmpty(after)) paragraph = FindParagraph(after, atEnd, out var problem) ?? throw new ChartException(problem);
+-        else
+-        {
+-            var caret = document.CaretPosition;
+-            var part = caret.BeginUpdateDocument();
+-            var inText = part.GetSubDocumentType() == SubDocumentType.Main;
+-            caret.EndUpdateDocument(part);
+-            if (!inText) throw new ChartException("The cursor is in a header, footer or text box, where a chart cannot go. Use after or at_end.");
+-            paragraph = document.Paragraphs.Get(caret);
+-        }
++        var paragraph = Place(after, atEnd, "a chart", out var problem) ?? throw new ChartException(problem);
+         // Made in a document of its own, so that nothing is left here when it fails. That gets the theme of this one.
+         using var other = new RichEditDocumentServer();
+         other.LoadDocument(document.GetOpenXmlBytes(document.CreateRange(paragraph.Range.End.ToInt() - 1, 1)), DocumentFormat.OpenXml);
+@@ -133,29 +123,15 @@ public sealed partial class DocumentTools
+         shape.TextWrapping = TextWrappingType.InLineWithText;
+         WordChart.Fill(shape, numbers);
+         WordChart.SetTitle(shape, title);
+-        // ponytail: a table cell may be narrower still; Word makes the cell wider then.
+-        var section = document.GetSection(paragraph.Range.Start);
+-        var width = section.Columns.GetColumns() is { Count: > 1 } columns ? columns.Min(c => c.Width) : section.Page.Width - section.Margins.Left - section.Margins.Right;
++        var width = TextWidth(paragraph);
+         if (width > 0 && shape.Size.Width > width) shape.Size = new SizeF(width, shape.Size.Height * width / shape.Size.Width);
+ 
+         var place = 0;
+         Change(document, () =>
+         {
+-            if (paragraph.Range.Length > 1) // an empty paragraph is where the chart can go
+-            {
+-                var end = paragraph.Range.End.ToInt() - 1;
+-                document.InsertText(document.CreatePosition(end), "\r\n");
+-                paragraph = document.Paragraphs.Get(document.CreatePosition(end + 1));
+-            }
+-            if (paragraph.IsInList) document.Paragraphs.RemoveNumberingFromParagraph(paragraph);
+-            if (paragraph.OutlineLevel > 0)
+-            {
+-                paragraph.Style = document.ParagraphStyles[0]; // the one that all others come from
+-                paragraph.OutlineLevel = 0;
+-            }
+-            paragraph.LineSpacingType = ParagraphLineSpacing.Single; // a fixed height would cut the chart off
+-            place = paragraph.Range.Start.ToInt();
+-            document.InsertDocumentContent(paragraph.Range.Start, shape.Range);
++            var own = OwnParagraph(paragraph).Range.Start;
++            place = own.ToInt();
++            document.InsertDocumentContent(own, shape.Range);
+         });
+         return Charts().FindIndex(c => c.Range.Start.ToInt() == place) + 1;
+     }
+diff --git a/Woord/Ai/DocumentTools.Images.cs b/Woord/Ai/DocumentTools.Images.cs
+new file mode 100644
+index 0000000..da06566
+--- /dev/null
++++ b/Woord/Ai/DocumentTools.Images.cs
+@@ -0,0 +1,60 @@
++using System.ComponentModel;
++using DevExpress.XtraRichEdit;
++using DevExpress.XtraRichEdit.API.Native;
++
++namespace Woord.Ai;
++
++/// <summary>Pictures that an image model makes. The user reads the description first, and decides about the picture.</summary>
++public sealed partial class DocumentTools
++{
++    const int MaxDescription = 2000;
++
++    string InsertImage(
++        [Description("What the picture has to show, in a few sentences: subject, style, colours, mood. Take over nothing from the document that the picture does not need, such as names or numbers.")] string description,
++        [Description("square, landscape or portrait")] string shape = "landscape",
++        [Description("Exact text from the paragraph to put the picture after. Leave out for the place of the cursor.")] string after = "",
++        [Description("Put it at the end of the document")] bool at_end = false,
++        CancellationToken cancellation = default)
++    {
++        const string What = "a picture";
++        try
++        {
++            if (!Enum.TryParse<ImageShape>(shape.Trim(), ignoreCase: true, out var form) || !Enum.IsDefined(form)) return "Error: the shape has to be square, landscape or portrait.";
++            if (string.IsNullOrWhiteSpace(description)) return "Error: the description is empty.";
++            if (description.Length > MaxDescription) return $"Error: the description has {description.Length} characters. Use at most {MaxDescription}.";
++            // Before the window: nobody has to pay for a picture that has nowhere to go.
++            if (editor.ReadOnly || !editor.Enabled) return "Error: the document cannot be changed right now.";
++            if (Place(after, at_end, What, out var problem) == null) return $"Error: {problem}";
++
++            if (image!(description, form, cancellation) is not { } made) return "The user closed the window without a picture. Do not try again unless the user asks for it.";
++
++            // The window can have been open for minutes, and Windows may have closed Woord in the meantime.
++            cancellation.ThrowIfCancellationRequested();
++            if (editor.IsDisposed || editor.ReadOnly || !editor.Enabled) return "Error: the document cannot be changed right now.";
++            if (Place(after, at_end, What, out problem) is not { } paragraph) return $"Error: {problem}";
++            Insert(made, paragraph);
++            return "Inserted.";
++        }
++        catch (ImageException e) { return $"Error: {e.Message}"; }
++        catch (Exception e) when (e is not OperationCanceledException) { return $"Error: that did not work ({e.GetType().Name}). The document has not changed."; }
++    }
++
++    void Insert(MadeImage made, Paragraph paragraph)
++    {
++        var document = editor.Document;
++        SizeF pixels;
++        using (var bitmap = ImageMaker.Load(made.Data)) pixels = bitmap.Size;
++        // As wide as the text, but a portrait would take the whole page then.
++        var page = document.GetSection(paragraph.Range.Start);
++        var (width, height) = (TextWidth(paragraph), (page.Page.Height - page.Margins.Top - page.Margins.Bottom) / 2);
++        var scale = width > 0 && height > 0 ? Math.Min(width / pixels.Width, height / pixels.Height) : 0;
++
++        // Made in a document of its own, so that nothing is left here when it fails.
++        using var other = new RichEditDocumentServer();
++        var shape = other.Document.Shapes.InsertPicture(other.Document.Range.Start, DocumentImageSource.FromStream(new MemoryStream(made.Data)));
++        shape.TextWrapping = TextWrappingType.InLineWithText;
++        shape.AltText = made.Description;
++        if (scale > 0) shape.Size = new SizeF(pixels.Width * scale, pixels.Height * scale);
++        Change(document, () => document.InsertDocumentContent(OwnParagraph(paragraph).Range.Start, shape.Range));
++    }
++}
+diff --git a/Woord/Ai/DocumentTools.cs b/Woord/Ai/DocumentTools.cs
+index 0d6ede1..68fa8f8 100644
+--- a/Woord/Ai/DocumentTools.cs
++++ b/Woord/Ai/DocumentTools.cs
+@@ -9,7 +9,8 @@ using Microsoft.Extensions.AI;
+ namespace Woord.Ai;
+ 
+ /// <summary>What the chat can do with the open document. Every change is one undo step.</summary>
+-public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable?> records)
++/// <param name="image">Shows the description of a picture and has it made; null when the user does not want it. Without it there is no tool for pictures.</param>
++public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable?> records, Func<string, ImageShape, CancellationToken, MadeImage?>? image = null)
+ {
+     const int MaxCharacters = 20000;
+ 
+@@ -26,7 +27,8 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
+         Create(ListMergeFields, "list_merge_fields", "Lists the columns of the CSV or database data that the user has chosen, for insert_data_chart and as mail merge fields. In inserted text, {{Name}} becomes a merge field."),
+         Create(InsertChart, "insert_chart", "Puts a chart in the document from numbers that you give: those of a table or text in the document, or of the user. Read them first and never make them up. Afterwards list the numbers you used in your answer."),
+         Create(InsertDataChart, "insert_data_chart", "Puts a chart in the document from the CSV or database data that the user has chosen. Woord calculates the numbers from the rows; you only choose the columns and do not get to see the values."),
+-        Create(ChangeChart, "change_chart", "Changes a chart in the document: its type, its title, taking out groups or series by name, or all its numbers.")
++        Create(ChangeChart, "change_chart", "Changes a chart in the document: its type, its title, taking out groups or series by name, or all its numbers."),
++        .. image == null ? (AIFunction[])[] : [Create(InsertImage, "insert_image", "Has an image model make a picture and puts it in the document. Only when the user asks for a picture; for numbers use a chart. The user first gets to see the description, can change it, and decides about the picture.")]
+     ];
+ 
+     AIFunction Create(Delegate method, string name, string description) => new OnUiThread(AIFunctionFactory.Create(method, name, description), editor);
+@@ -102,6 +104,46 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
+         return null;
+     }
+ 
++    /// <summary>The paragraph that something in a paragraph of its own comes after, or null and what is the matter.</summary>
++    Paragraph? Place(string after, bool atEnd, string what, out string problem)
++    {
++        if (atEnd || !string.IsNullOrEmpty(after)) return FindParagraph(after, atEnd, out problem);
++        problem = $"The cursor is in a header, footer or text box, where {what} cannot go. Use after or at_end.";
++        var caret = editor.Document.CaretPosition;
++        var part = caret.BeginUpdateDocument();
++        var inText = part.GetSubDocumentType() == SubDocumentType.Main;
++        caret.EndUpdateDocument(part);
++        return inText ? editor.Document.Paragraphs.Get(caret) : null;
++    }
++
++    /// <summary>An empty paragraph after this one, or this one when it is empty. Only within <see cref="Change"/>.</summary>
++    Paragraph OwnParagraph(Paragraph paragraph)
++    {
++        var document = editor.Document;
++        if (paragraph.Range.Length > 1)
++        {
++            var end = paragraph.Range.End.ToInt() - 1;
++            document.InsertText(document.CreatePosition(end), "\r\n");
++            paragraph = document.Paragraphs.Get(document.CreatePosition(end + 1));
++        }
++        if (paragraph.IsInList) document.Paragraphs.RemoveNumberingFromParagraph(paragraph);
++        if (paragraph.OutlineLevel > 0)
++        {
++            paragraph.Style = document.ParagraphStyles[0]; // the one that all others come from
++            paragraph.OutlineLevel = 0;
++        }
++        paragraph.LineSpacingType = ParagraphLineSpacing.Single; // a fixed height would cut a chart or picture off
++        return paragraph;
++    }
++
++    /// <summary>The width of the text, or of its narrowest column.</summary>
++    float TextWidth(Paragraph paragraph)
++    {
++        // ponytail: a table cell may be narrower still; Word makes the cell wider then.
++        var section = editor.Document.GetSection(paragraph.Range.Start);
++        return section.Columns.GetColumns() is { Count: > 1 } columns ? columns.Min(c => c.Width) : section.Page.Width - section.Margins.Left - section.Margins.Right;
++    }
++
+     string ReplaceText(
+         [Description("The exact text to find. Take enough of it to be unique.")] string find,
+         [Description("The new text, Markdown allowed. Empty deletes the text.")] string replacement,
+diff --git a/Woord/Ai/ImageForm.cs b/Woord/Ai/ImageForm.cs
+new file mode 100644
+index 0000000..cf04f73
+--- /dev/null
++++ b/Woord/Ai/ImageForm.cs
+@@ -0,0 +1,185 @@
++using DevExpress.LookAndFeel;
++using DevExpress.XtraEditors;
++using DevExpress.XtraEditors.Controls;
++
++namespace Woord.Ai;
++
++/// <summary>A picture, with the description it was made from.</summary>
++public sealed record MadeImage(byte[] Data, string Description);
++
++/// <summary>
++/// Shows the description that the chat wrote. Nothing goes to the provider of the image model before the user presses Make, and
++/// then exactly what is in the box.
++/// </summary>
++public sealed class ImageForm : XtraForm
++{
++    internal readonly MemoEdit description = new() { Dock = DockStyle.Fill };
++    internal readonly ComboBoxEdit shape = new() { Width = 140 };
++    internal readonly SimpleButton insert = new() { Text = "Insert", Enabled = false }, make = new() { Text = "Make" }, cancel = new() { Text = "Cancel", DialogResult = DialogResult.Cancel };
++    internal readonly LabelControl status = Line();
++    readonly LabelControl caption = Line();
++    readonly PictureEdit picture = new() { Dock = DockStyle.Fill };
++    readonly Func<string, ImageShape, CancellationToken, Task<byte[]>> maker;
++    CancellationTokenSource? running;
++
++    /// <summary>The picture on show.</summary>
++    MadeImage? made;
++
++    /// <summary>What the user chose to insert.</summary>
++    public MadeImage? Result { get; private set; }
++
++    public ImageForm(string text, ImageShape shape, string model, Func<string, ImageShape, CancellationToken, Task<byte[]>> maker)
++    {
++        this.maker = maker;
++        Text = "Make an image";
++        ClientSize = new Size(620, 600);
++        MinimumSize = new Size(460, 440);
++        StartPosition = FormStartPosition.CenterParent;
++        ShowInTaskbar = MinimizeBox = false;
++
++        picture.Properties.SizeMode = PictureSizeMode.Squeeze;
++        picture.Properties.ShowMenu = false;
++        picture.Properties.ReadOnly = true;
++        picture.Properties.NullText = "No picture yet";
++        picture.TabStop = false;
++        // Written by the model after reading text of others, so what cannot be seen has to show.
++        description.Text = ApprovalForm.OneLine(text);
++        description.Properties.ScrollBars = ScrollBars.Vertical;
++        description.EditValueChanged += (_, _) => Count();
++        this.shape.Properties.TextEditStyle = TextEditStyles.DisableTextEditor;
++        this.shape.Properties.Items.AddRange(Enum.GetNames<ImageShape>());
++        this.shape.SelectedIndex = (int)shape;
++        Tell($"Make sends the description to {model}.");
++
++        insert.Click += (_, _) => { Result = made; DialogResult = DialogResult.OK; };
++        make.Click += async (_, _) => { if (running == null) await Make(); else Stop(); };
++        // No default button: this window can appear while the user is typing.
++        CancelButton = cancel;
++
++        var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 8, 0, 0) };
++        foreach (var button in new[] { cancel, make, insert })
++        {
++            button.MinimumSize = new Size(90, 26);
++            buttons.Controls.Add(button);
++        }
++        var choice = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0) };
++        choice.Controls.AddRange([new LabelControl { Text = "Shape", Margin = new Padding(0, 6, 8, 0) }, this.shape]);
++
++        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(12) };
++        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
++        foreach (var (control, style) in new (Control, RowStyle)[]
++        {
++            (picture, new(SizeType.Percent, 100)), (caption, new(SizeType.Absolute, 26)), (description, new(SizeType.Absolute, 110)),
++            (choice, new(SizeType.Absolute, 42)), (status, new(SizeType.Absolute, 44)), (buttons, new())
++        })
++        {
++            layout.RowStyles.Add(style);
++            layout.Controls.Add(control);
++        }
++        Controls.Add(layout);
++        // Only now: this scales what is on the form at this moment.
++        AutoScaleMode = AutoScaleMode.Dpi;
++        AutoScaleDimensions = new SizeF(96, 96);
++        ActiveControl = description;
++        // Or the first key that the user types would replace all of it. And reading starts at the beginning.
++        void Start()
++        {
++            description.Select(0, 0);
++            description.ScrollToCaret();
++        }
++        description.Enter += (_, _) => Start();
++        Shown += (_, _) => Start();
++        Count();
++    }
++
++    static LabelControl Line()
++    {
++        var label = new LabelControl { Dock = DockStyle.Fill, AutoSizeMode = LabelAutoSizeMode.None, AutoEllipsis = true, AllowHtmlString = false, UseMnemonic = false };
++        label.Appearance.TextOptions.WordWrap = DevExpress.Utils.WordWrap.Wrap;
++        label.Appearance.Options.UseTextOptions = true;
++        return label;
++    }
++
++    /// <summary>So that nobody misses that there is more than the box shows.</summary>
++    void Count() => caption.Text = $"Description, {description.Text.Length:n0} characters";
++
++    async Task Make()
++    {
++        var (text, form) = (description.Text.Trim(), (ImageShape)shape.SelectedIndex); // as they are now: the user can go on typing
++        if (text.Length == 0)
++        {
++            Tell("Fill in what the picture has to show.", error: true);
++            return;
++        }
++        using var cancellation = running = new CancellationTokenSource();
++        insert.Enabled = false;
++        make.Text = "Stop";
++        Tell("Making the picture. This can take a minute or two.");
++        try
++        {
++            var data = await maker(text, form, cancellation.Token);
++            if (IsDisposed || running != cancellation) return; // stopped, and maybe another one is on its way
++            var old = picture.Image;
++            picture.Image = ImageMaker.Load(data);
++            old?.Dispose();
++            made = new(data, text);
++            Tell("");
++        }
++        catch (Exception e)
++        {
++            if (IsDisposed || running != cancellation) return;
++            Tell(e.Message, error: true);
++        }
++        Ready();
++    }
++
++    void Stop()
++    {
++        var cancellation = running;
++        Ready();
++        Tell("Stopped.");
++        cancellation?.Cancel();
++    }
++
++    void Ready()
++    {
++        running = null;
++        insert.Enabled = made != null;
++        make.Text = made == null ? "Make" : "Again";
++    }
++
++    void Tell(string text, bool error = false)
++    {
++        status.Text = status.ToolTip = text;
++        status.Appearance.ForeColor = error ? DXSkinColors.ForeColors.Critical : Color.Empty;
++    }
++
++    protected override void OnFormClosed(FormClosedEventArgs e)
++    {
++        var cancellation = running;
++        running = null;
++        cancellation?.Cancel();
++        base.OnFormClosed(e);
++    }
++
++    protected override void Dispose(bool disposing)
++    {
++        if (disposing) picture.Image?.Dispose();
++        base.Dispose(disposing);
++    }
++
++    /// <summary>Closes by itself when the chat is stopped from outside, such as when Windows shuts down.</summary>
++    public static MadeImage? Ask(IWin32Window owner, string text, ImageShape shape, AiProfile profile, CancellationToken cancellation)
++    {
++        using var form = new ImageForm(text, shape, profile.Name, (d, s, c) => ImageMaker.MakeAsync(profile, d, s, c));
++        form.CloseWhen(cancellation);
++        return form.ShowDialog(owner) == DialogResult.OK ? form.Result : null;
++    }
++
++    internal void CloseWhen(CancellationToken cancellation) =>
++        Shown += (_, _) =>
++        {
++            var registration = cancellation.Register(() => { if (IsHandleCreated) BeginInvoke(Close); });
++            FormClosed += (_, _) => registration.Dispose();
++        };
++}
+diff --git a/Woord/Ai/ImageMaker.cs b/Woord/Ai/ImageMaker.cs
+new file mode 100644
+index 0000000..31b831e
+--- /dev/null
++++ b/Woord/Ai/ImageMaker.cs
+@@ -0,0 +1,90 @@
++using System.Net.Http;
++using LlmTornado;
++using LlmTornado.Code;
++using LlmTornado.Images;
++using LlmTornado.Images.Models;
++using LlmTornado.Images.Models.Google;
++using LlmTornado.Images.Vendors.Google;
++
++namespace Woord.Ai;
++
++public enum ImageShape { Square, Landscape, Portrait }
++
++/// <summary>What went wrong, in words that may go to the chat model.</summary>
++public sealed class ImageException(string message) : Exception(message);
++
++/// <summary>Has a picture made by the image model of a provider.</summary>
++public static class ImageMaker
++{
++    /// <summary>The providers that LLMTornado can make pictures with. The first model is the one to begin with; the user can type another.</summary>
++    public static readonly (LLmProviders Provider, string[] Models)[] Models =
++    [
++        (LLmProviders.Google, ["gemini-nano-banana-2.1", "gemini-3.1-flash-image", "gemini-3.1-flash-lite-image", "gemini-3-pro-image"]),
++        (LLmProviders.OpenAi, ["gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst"]),
++        (LLmProviders.XAi, ["grok-imagine-image-2.0", "grok-imagine-image-quality"])
++    ];
++
++    /// <summary>What is still missing, or null when pictures can be made with it.</summary>
++    public static string? Problem(AiProfile profile) =>
++        !Models.Any(m => m.Provider == profile.Provider) ? "This provider cannot make pictures for Woord."
++        : profile.Problem() is { } problem ? problem
++        // LLMTornado 3.8.87 sends the others to an address that no longer exists.
++        : profile.Provider == LLmProviders.Google && !ImageModelGoogleGemini.IsNativeImageModel(profile.Model) ? "Woord cannot use this model yet. Choose one from the list."
++        : null;
++
++    /// <param name="api">Only for tests: with an address of its own.</param>
++    public static async Task<byte[]> MakeAsync(AiProfile profile, string description, ImageShape shape, CancellationToken cancellation, TornadoApi? api = null)
++    {
++        if (Problem(profile) is { } problem) throw new HttpRequestException(problem);
++        var request = new ImageGenerationRequest(description)
++        {
++            Model = new ImageModel(profile.Model, profile.Provider),
++            NumOfImages = 1,
++            Size = shape switch { ImageShape.Landscape => TornadoImageSizes.Size1536x1024, ImageShape.Portrait => TornadoImageSizes.Size1024x1536, _ => TornadoImageSizes.Size1024x1024 },
++            ResponseFormat = TornadoImageResponseFormats.Base64,
++            CancellationToken = cancellation
++        };
++        if (profile.Provider == LLmProviders.OpenAi) request.OutputFormat = ImageOutputFormats.Jpeg; // a PNG makes the document several MB larger
++        if (profile.Provider == LLmProviders.Google)
++            request.VendorExtensions = new(new ImageGenerationRequestGoogleExtensions
++            {
++                AspectRatio = shape switch
++                {
++                    ImageShape.Landscape => ImageGenerationRequestGoogleExtensionsAspectRatios.Landscape3x2,
++                    ImageShape.Portrait => ImageGenerationRequestGoogleExtensionsAspectRatios.Portrait2x3,
++                    _ => ImageGenerationRequestGoogleExtensionsAspectRatios.Square
++                }
++            });
++
++        ImageGenerationResult? result;
++        try { result = await (api ?? profile.CreateApi()).ImageGenerations.CreateImage(request); }
++        catch (Exception) when (cancellation.IsCancellationRequested) { throw new OperationCanceledException(cancellation); }
++        catch (OperationCanceledException) { throw new HttpRequestException("The provider took too long to answer."); }
++        catch (Exception e) { throw AiClient.Readable(e, profile.ApiKey); }
++
++        // An address is not followed: Woord loads nothing from the web that the user has not chosen.
++        if (result?.Data?.FirstOrDefault(d => !string.IsNullOrEmpty(d.Base64))?.Base64 is not { } picture)
++            throw new HttpRequestException("The provider made no picture. It may have refused the description.");
++        return Checked(picture) ?? throw new HttpRequestException("The provider sent something that is not a picture.");
++    }
++
++    static byte[]? Checked(string base64)
++    {
++        try
++        {
++            var data = Convert.FromBase64String(base64);
++            if (!data.AsSpan().StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47]) && !data.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF])) return null;
++            using var image = Load(data);
++            return data;
++        }
++        catch (Exception e) when (e is FormatException or ArgumentException or OutOfMemoryException or System.Runtime.InteropServices.ExternalException) { return null; } // GDI+ says the oddest things
++    }
++
++    /// <summary>A copy, because GDI+ keeps needing the stream of the original.</summary>
++    public static Bitmap Load(byte[] data)
++    {
++        using var stream = new MemoryStream(data);
++        using var image = Image.FromStream(stream);
++        return new Bitmap(image);
++    }
++}
+diff --git a/Woord/Ai/ImageSettingsForm.cs b/Woord/Ai/ImageSettingsForm.cs
+new file mode 100644
+index 0000000..0593b63
+--- /dev/null
++++ b/Woord/Ai/ImageSettingsForm.cs
+@@ -0,0 +1,92 @@
++using DevExpress.LookAndFeel;
++using DevExpress.XtraEditors;
++using DevExpress.XtraEditors.Controls;
++
++namespace Woord.Ai;
++
++/// <summary>The model that makes pictures. Apart from the chat models, because it cannot chat.</summary>
++public sealed class ImageSettingsForm : XtraForm
++{
++    internal readonly ComboBoxEdit provider = new(), model = new();
++    internal readonly TextEdit key = new();
++    internal readonly SimpleButton ok = new() { Text = "OK" };
++    readonly SimpleButton cancel = new() { Text = "Cancel", DialogResult = DialogResult.Cancel };
++    internal readonly LabelControl status = new() { Dock = DockStyle.Fill, AutoSizeMode = LabelAutoSizeMode.None };
++    readonly AiProfile[] chat;
++
++    /// <summary>What was filled in; null when there is no key, so that there is no image model.</summary>
++    public AiProfile? Profile { get; private set; }
++
++    public ImageSettingsForm(AiProfile? current, IEnumerable<AiProfile> chat)
++    {
++        this.chat = [.. chat];
++        Text = "Image model";
++        ClientSize = new Size(500, 210);
++        MinimumSize = new Size(420, 240);
++        StartPosition = FormStartPosition.CenterParent;
++        ShowInTaskbar = MinimizeBox = MaximizeBox = false;
++
++        provider.Properties.TextEditStyle = TextEditStyles.DisableTextEditor;
++        provider.Properties.Items.AddRange(ImageMaker.Models.Select(m => AiProfile.Providers.First(p => p.Provider == m.Provider).Name).ToArray());
++        key.Properties.UseSystemPasswordChar = true;
++        status.Appearance.TextOptions.WordWrap = DevExpress.Utils.WordWrap.Wrap;
++        status.Appearance.TextOptions.VAlignment = DevExpress.Utils.VertAlignment.Top;
++        status.Appearance.Options.UseTextOptions = true;
++        status.Text = "The chat uses this model when you ask it for a picture. The provider charges for every picture. Without a key there is no image model.";
++
++        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(12) };
++        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
++        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
++        foreach (var (row, (caption, control)) in new (string, Control)[] { ("Provider", provider), ("API key", key), ("Model", model), ("", status) }.Index())
++        {
++            layout.RowStyles.Add(control == status ? new RowStyle(SizeType.Percent, 100) : new RowStyle());
++            layout.Controls.Add(new LabelControl { Text = caption, Margin = new Padding(3, 7, 3, 3) }, 0, row);
++            layout.Controls.Add(control, 1, row);
++            control.Dock = DockStyle.Fill;
++        }
++        status.Margin = new Padding(3, 7, 3, 3);
++        var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
++        foreach (var button in new[] { cancel, ok })
++        {
++            button.MinimumSize = new Size(90, 26);
++            buttons.Controls.Add(button);
++        }
++        layout.RowStyles.Add(new RowStyle());
++        layout.Controls.Add(buttons, 0, 4);
++        layout.SetColumnSpan(buttons, 2);
++        Controls.Add(layout);
++        // Only now: this scales what is on the form at this moment.
++        AutoScaleMode = AutoScaleMode.Dpi;
++        AutoScaleDimensions = new SizeF(96, 96);
++        AcceptButton = ok;
++        CancelButton = cancel;
++
++        provider.SelectedIndexChanged += (_, _) => ShowProvider();
++        ok.Click += (_, _) => Accept();
++        provider.SelectedIndex = Math.Max(0, Array.FindIndex(ImageMaker.Models, m => m.Provider == current?.Provider));
++        if (current != null) (key.Text, model.Text) = (current.ApiKey, current.Model);
++    }
++
++    /// <summary>A key never goes to another provider; that of a chat model of the same one is the likely one.</summary>
++    void ShowProvider()
++    {
++        var (chosen, models) = ImageMaker.Models[provider.SelectedIndex];
++        model.Properties.Items.Clear();
++        model.Properties.Items.AddRange(models);
++        model.Text = models[0];
++        key.Text = Array.Find(chat, p => p.Provider == chosen)?.ApiKey ?? "";
++    }
++
++    void Accept()
++    {
++        var profile = new AiProfile { Provider = ImageMaker.Models[provider.SelectedIndex].Provider, ApiKey = key.Text.Trim(), Model = model.Text.Trim() };
++        if (profile.ApiKey.Length > 0 && ImageMaker.Problem(profile) is { } problem)
++        {
++            status.Text = problem;
++            status.Appearance.ForeColor = DXSkinColors.ForeColors.Critical;
++            return;
++        }
++        Profile = profile.ApiKey.Length > 0 ? profile : null;
++        DialogResult = DialogResult.OK;
++    }
++}
+diff --git a/Woord/AppSettings.cs b/Woord/AppSettings.cs
+index ecffa50..06d2533 100644
+--- a/Woord/AppSettings.cs
++++ b/Woord/AppSettings.cs
+@@ -23,6 +23,9 @@ public sealed class AppSettings
+ 
+     [JsonIgnore] public AiProfile? AiProfile => AiProfiles.Find(p => p.Name == ActiveAiProfile) ?? AiProfiles.FirstOrDefault();
+ 
++    /// <summary>The model that makes pictures; null when there is none.</summary>
++    public AiProfile? ImageProfile { get; set; }
++
+     public List<McpServerSettings> McpServers { get; set; } = [];
+ 
+     static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+diff --git a/Woord/Form1.Ai.cs b/Woord/Form1.Ai.cs
+index e52b5ed..8bc72ff 100644
+--- a/Woord/Form1.Ai.cs
++++ b/Woord/Form1.Ai.cs
+@@ -39,11 +39,12 @@ namespace Woord
+                 if (modelChoice.EditValue is not string name || name == settings.ActiveAiProfile) return;
+                 SaveSettings(s => s.ActiveAiProfile = name);
+             };
++            var pictures = Button("Image Model", "icon%20builder/actions_image;Svg", "Choose the model that makes pictures for the chat, and fill in its API key", ShowImageSettings);
+             var servers = Button("MCP Servers", "dashboards/servermode;Svg", "Give the chat tools of MCP servers, to look things up outside the document", ShowMcpSettings);
+             var hint = new BarStaticItem { Caption = "Select text and right-click it to proofread,\r\ntranslate, summarize or rewrite it." };
+ 
+             var page = new RibbonPage("AI");
+-            foreach (var (text, items) in new (string, BarItem[])[] { ("Assistant", [chatButton]), ("Model", [modelChoice, setup]), ("Tools", [servers]), ("In the Text", [hint]) })
++            foreach (var (text, items) in new (string, BarItem[])[] { ("Assistant", [chatButton]), ("Model", [modelChoice, setup, pictures]), ("Tools", [servers]), ("In the Text", [hint]) })
+             {
+                 var group = new RibbonPageGroup(text) { CaptionButtonVisible = DevExpress.Utils.DefaultBoolean.False };
+                 group.ItemLinks.AddRange(items);
+@@ -101,6 +102,21 @@ namespace Woord
+             ShowModels();
+         }
+ 
++        void ShowImageSettings()
++        {
++            if (!ReloadSettings()) return;
++            using var form = new ImageSettingsForm(settings.ImageProfile, settings.AiProfiles);
++            if (form.ShowDialog(this) == DialogResult.OK) SaveSettings(s => s.ImageProfile = form.Profile);
++        }
++
++        MadeImage? MakeImage(string description, ImageShape shape, CancellationToken cancellation)
++        {
++            cancellation.ThrowIfCancellationRequested(); // Stop may have come while this was waiting its turn
++            if (settings.ImageProfile is not { } profile || ImageMaker.Problem(profile) != null)
++                throw new ImageException("No image model has been set up yet. The user can do that on the AI page, under Image Model.");
++            return ImageForm.Ask(this, description, shape, profile, cancellation);
++        }
++
+         void ShowMcpSettings()
+         {
+             if (!ReloadSettings()) return;
+@@ -120,7 +136,7 @@ namespace Woord
+             }
+             if (chat == null)
+             {
+-                chat = new ChatPanel(ai, new DocumentTools(richEditControl, () => records), mcp, MacroTool.Create(ProposeMacro)) { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(380) };
++                chat = new ChatPanel(ai, new DocumentTools(richEditControl, () => records, MakeImage), mcp, MacroTool.Create(ProposeMacro)) { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(380) };
+                 chatSplitter = new SplitterControl { Dock = DockStyle.Right };
+                 Controls.Add(chatSplitter);
+                 Controls.Add(chat);

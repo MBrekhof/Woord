@@ -9,7 +9,8 @@ using Microsoft.Extensions.AI;
 namespace Woord.Ai;
 
 /// <summary>What the chat can do with the open document. Every change is one undo step.</summary>
-public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable?> records)
+/// <param name="image">Shows the description of a picture and has it made; null when the user does not want it. Without it there is no tool for pictures.</param>
+public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable?> records, Func<string, ImageShape, CancellationToken, MadeImage?>? image = null)
 {
     const int MaxCharacters = 20000;
 
@@ -26,7 +27,8 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
         Create(ListMergeFields, "list_merge_fields", "Lists the columns of the CSV or database data that the user has chosen, for insert_data_chart and as mail merge fields. In inserted text, {{Name}} becomes a merge field."),
         Create(InsertChart, "insert_chart", "Puts a chart in the document from numbers that you give: those of a table or text in the document, or of the user. Read them first and never make them up. Afterwards list the numbers you used in your answer."),
         Create(InsertDataChart, "insert_data_chart", "Puts a chart in the document from the CSV or database data that the user has chosen. Woord calculates the numbers from the rows; you only choose the columns and do not get to see the values."),
-        Create(ChangeChart, "change_chart", "Changes a chart in the document: its type, its title, taking out groups or series by name, or all its numbers.")
+        Create(ChangeChart, "change_chart", "Changes a chart in the document: its type, its title, taking out groups or series by name, or all its numbers."),
+        .. image == null ? (AIFunction[])[] : [Create(InsertImage, "insert_image", "Has an image model make a picture and puts it in the document. Only when the user asks for a picture; for numbers use a chart. The user first gets to see the description, can change it, and decides about the picture.")]
     ];
 
     AIFunction Create(Delegate method, string name, string description) => new OnUiThread(AIFunctionFactory.Create(method, name, description), editor);
@@ -100,6 +102,52 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
         if (found.Length == 1) return document.Paragraphs.Get(found[0].End.ToInt() > found[0].Start.ToInt() ? document.CreatePosition(found[0].End.ToInt() - 1) : found[0].Start);
         problem = found.Length == 0 ? "the text to insert after is not in the document." : $"the text to insert after occurs {found.Length} times. Take more of it.";
         return null;
+    }
+
+    /// <summary>The paragraph that something in a paragraph of its own comes after, or null and what is the matter.</summary>
+    Paragraph? Place(string after, bool atEnd, string what, out string problem)
+    {
+        if (atEnd || !string.IsNullOrEmpty(after)) return FindParagraph(after, atEnd, out problem);
+        problem = $"The cursor is in a header, footer or text box, where {what} cannot go. Use after or at_end.";
+        var caret = editor.Document.CaretPosition;
+        var part = caret.BeginUpdateDocument();
+        var inText = part.GetSubDocumentType() == SubDocumentType.Main;
+        caret.EndUpdateDocument(part);
+        return inText ? editor.Document.Paragraphs.Get(caret) : null;
+    }
+
+    /// <summary>An empty paragraph after this one, or this one when it is empty. Only within <see cref="Change"/>.</summary>
+    Paragraph OwnParagraph(Paragraph paragraph)
+    {
+        var document = editor.Document;
+        if (paragraph.Range.Length > 1)
+        {
+            var end = paragraph.Range.End.ToInt() - 1;
+            document.InsertText(document.CreatePosition(end), "\r\n");
+            paragraph = document.Paragraphs.Get(document.CreatePosition(end + 1));
+        }
+        if (paragraph.IsInList) document.Paragraphs.RemoveNumberingFromParagraph(paragraph);
+        if (paragraph.OutlineLevel > 0)
+        {
+            paragraph.Style = document.ParagraphStyles[0]; // the one that all others come from
+            paragraph.OutlineLevel = 0;
+        }
+        paragraph.LineSpacingType = ParagraphLineSpacing.Single; // a fixed height would cut a chart or picture off
+        return paragraph;
+    }
+
+    /// <summary>The room for text on a page, in the narrowest column when there are more.</summary>
+    SizeF TextSize(Paragraph paragraph)
+    {
+        // ponytail: a table cell may be narrower still; Word makes the cell wider then.
+        var section = editor.Document.GetSection(paragraph.Range.Start);
+        var (page, margins, columns) = (section.Page, section.Margins, section.Columns.GetColumns());
+        // DevExpress gives the size of the paper upright, also when the page lies on its side.
+        var (width, height) = page.Landscape ? (page.Height, page.Width) : (page.Width, page.Height);
+        width -= margins.Left + margins.Right;
+        // And it gives columns of equal width as if the page had no margins.
+        if (columns.Count > 1) width = Math.Min(columns.Min(c => c.Width), (width - columns.Take(columns.Count - 1).Sum(c => c.Spacing)) / columns.Count);
+        return new(width, height - margins.Top - margins.Bottom);
     }
 
     string ReplaceText(

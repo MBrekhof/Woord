@@ -11,6 +11,8 @@ WinForms and DevExpress 26.2.
   Undo. Select text and right-click it to proofread, translate, summarize or rewrite it.
 - **Charts.** "Make a bar chart of the table under Results", or "a pie chart of the number of customers per city" from the data
   of the mail merge. It becomes a real Word chart, and the chat can change it: another type, another title, leave something out.
+- **AI images.** "Put a picture of a harbour at dawn under the first heading." You read and correct the description, have the picture
+  made, and insert it or have another one made. This needs an image model of Google, OpenAI or xAI.
 - **Your choice of model.** OpenAI, Anthropic, Google, Mistral, DeepSeek, Groq, xAI, Cohere, OpenRouter, or a server of your
   own such as Ollama or LM Studio.
 - **MCP servers.** Give the chat extra tools to look things up outside the document. Woord shows what a tool is about to send
@@ -52,6 +54,9 @@ For a chart from a CSV file or database, Woord does the calculations itself. The
 counts such as "14 groups from 200 rows", not the rows. (A filled-in letter on the screen is text that the assistant can read, with the
 values of that one record in it.)
 
+For pictures, choose **Image Model** on the same page and fill in a key of Google, OpenAI or xAI. The provider charges for every picture.
+The chat writes the description, and nothing goes to the provider of the image model before you press Make.
+
 Woord keeps its settings in `%APPDATA%\Woord\settings.json`. API keys and database connection strings are in there as plain
 text, so do not share that file.
 
@@ -83,6 +88,7 @@ with Windows 11.
   the size of the first page.
 - A PDF page that cannot be read stays a picture, and the status bar says so.
 - A chart shows the numbers of the moment it was made. It does not follow the document, the CSV file or the database.
+- The chat can make a new picture, but not change one that is there.
 - Charts are lost in OpenDocument files (.odt) and in old Word files (.doc) with a password.
 
 ## Licence

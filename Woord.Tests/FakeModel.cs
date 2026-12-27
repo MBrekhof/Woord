@@ -8,8 +8,8 @@ namespace Woord.Tests;
 /// <summary>A language model on this computer that speaks the OpenAI protocol and answers with what the test prepared.</summary>
 public sealed class FakeModel : IDisposable
 {
-    /// <summary>One answer: text, or a call of a tool.</summary>
-    public sealed record Reply(string Text = "", string Tool = "", object? Arguments = null, int Status = 200, int DelayPerWord = 0, bool BreaksOff = false);
+    /// <summary>One answer: text, a call of a tool, or a body as it is.</summary>
+    public sealed record Reply(string Text = "", string Tool = "", object? Arguments = null, int Status = 200, int DelayPerWord = 0, bool BreaksOff = false, string? Raw = null);
 
     readonly HttpListener listener = new();
     readonly Func<JsonNode, Reply> answer;
@@ -56,7 +56,7 @@ public sealed class FakeModel : IDisposable
     {
         var text = await new StreamReader(context.Request.InputStream).ReadToEndAsync();
         var body = text.Length == 0 ? null : JsonNode.Parse(text);
-        lock (Requests) Requests.Add((context.Request.Url!.AbsolutePath, context.Request.Headers["Authorization"] ?? "", body));
+        lock (Requests) Requests.Add((context.Request.Url!.AbsolutePath, context.Request.Headers["Authorization"] ?? context.Request.QueryString["key"] ?? "", body));
         var response = context.Response;
         response.ContentType = "application/json";
         using var output = new StreamWriter(response.OutputStream, new UTF8Encoding(false)) { AutoFlush = true };
@@ -68,6 +68,12 @@ public sealed class FakeModel : IDisposable
 
         var reply = answer(body);
         response.StatusCode = reply.Status;
+        if (reply.Raw != null)
+        {
+            if (reply.DelayPerWord > 0) await Task.Delay(reply.DelayPerWord);
+            await output.WriteAsync(reply.Raw);
+            return;
+        }
         if (reply.Status != 200)
         {
             await output.WriteAsync(JsonSerializer.Serialize(new { error = new { message = reply.Text } }));

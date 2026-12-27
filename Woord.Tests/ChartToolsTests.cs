@@ -310,6 +310,11 @@ public class ChartToolsTests
         section.Columns.SetColumns(columns);
         Start(editor, call);
         Assert.Equal(400, (int)Math.Round(Charts(editor)[1].Size.Width));
+        // the columns of the ribbon
+        new DevExpress.XtraRichEdit.Commands.SetSectionOneColumnCommand(editor).Execute();
+        new DevExpress.XtraRichEdit.Commands.SetSectionTwoColumnsCommand(editor).Execute();
+        Start(editor, call);
+        Assert.Equal((int)Math.Round((900 - section.Columns.GetColumns()[0].Spacing) / 2), (int)Math.Round(Charts(editor)[2].Size.Width));
     });
 
     [Fact]

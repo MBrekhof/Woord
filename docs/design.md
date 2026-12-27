@@ -40,7 +40,7 @@ this is the owner's standing rule for app credentials.
 **D3. Chat panel.** A panel on the right built from native controls (a read-only RichEditControl for the conversation, a
 MemoEdit for input), not `AIChatControl`: that one needs BlazorWebView, the WebView2 runtime and the Razor SDK. The model
 does not get the document by itself: it reads it through tools (`DocumentTools`: read in parts, read selection, replace
-text, replace selection, insert, list merge fields; charts in D11), run by `FunctionInvokingChatClient`. Every edit is one undo step.
+text, replace selection, insert, list merge fields; charts in D11, pictures in D12), run by `FunctionInvokingChatClient`. Every edit is one undo step.
 Edits need no approval, because Undo takes them back. Answers and inserted text are Markdown, turned into real formatting
 by `Markdown` (Markdig to HTML to `InsertHtmlText`). Pictures and raw HTML are left out: the editor downloads a picture
 at once, and its address could carry document text to a stranger. Document text counts as untrusted in the instructions.
@@ -123,5 +123,19 @@ calculation; Woord calculates from the records of the mail merge) and `change_ch
 - *Leaving something out* removes the row or column from the data sheet, because Word shows that sheet. It is refused when the
   sheet has formulas, hidden rows or an unusual layout; then the chart needs all new numbers.
 - *Limits.* 50 groups, or 1000 points in a scatter. A pie shows one series, so more are refused.
+
+**D12. AI images through the chat.** The tool `insert_image` shows a window with the description that the chat wrote. The user corrects it and
+presses Make; `ImageMaker` has a separate image model make the picture through LLMTornado; Again makes another one, Insert puts it in
+the document. An image model of its own (`ImageProfile` in the settings), because Claude has none and an image model cannot chat.
+
+- *What the provider gets.* Exactly what is in the box, and nothing before Make: the chat has read the document, so its text can be in the
+  description. Invisible characters show as `\uXXXX`, white space is taken together, and the number of characters is above the box.
+- *What comes back.* Only PNG or JPEG data that can be read. An address in the answer is not followed. Errors show in the window; the
+  chat model only hears that the user closed it.
+- *The key.* LLMTornado puts the headers of a request, with the key, in the message of its exceptions. `AiClient.Readable` cuts that off,
+  for the chat as well, and gives no inner exception.
+- *Place and size.* As for a chart: a paragraph of its own, one undo step. As wide as the text, but at most half its height on the page. The
+  place is looked up before the window opens, so nobody pays for a picture that has nowhere to go, and again after it.
+- *Models.* LLMTornado 3.8.87 cannot use `gemini-nano-banana-3` yet, and sends an empty request to other providers than these three.
 
 Order: D6/D7 PDF, D5 mail merge, D1/D2 AI, D3 chat, D4 MCP, D8 Excel.

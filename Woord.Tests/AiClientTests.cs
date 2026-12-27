@@ -74,6 +74,29 @@ public class AiClientTests
         Assert.Equal("The model some-model does not exist", error.Message);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Never_shows_the_key(bool streaming)
+    {
+        using var model = new FakeModel(_ => new(Status: 502, Raw: "<html>Bad gateway</html>"));
+        var client = new AiClient(() => Profile(model));
+        var error = await Assert.ThrowsAnyAsync<Exception>(async () => { if (streaming) await client.GetStreamingResponseAsync("hi").ToListAsync(); else await client.GetResponseAsync("hi"); });
+        Assert.Contains("Bad gateway", error.Message);
+        Assert.DoesNotContain("key-123", error.ToString());
+    }
+
+    [Fact]
+    public void Keeps_what_was_said_and_blanks_out_the_key()
+    {
+        const string request = ". Request: {\"Authorization\":[\"Bearer abcdefgh1\"],\"message\":\"no\"}. ";
+        static string Said(string message) => AiClient.Readable(new Exception(message, new Exception("abcdefgh1")), "abcdefgh1").ToString().Split(": ", 2)[1];
+        Assert.Equal("Invalid model", Said("Content: 400 Bad Request: {\"error\":{\"message\":\"Invalid model\"}}" + request));
+        Assert.Equal("Content: Bad Request: {nothing}", Said("Content: Bad Request: {nothing}" + request));
+        Assert.Equal("No access with ***", Said("No access with abcdefgh1"));
+        Assert.Equal("The provider refused the request without saying why.", Said(request));
+    }
+
     [Fact]
     public async Task Stops_when_asked()
     {

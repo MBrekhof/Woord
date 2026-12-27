@@ -1,13 +1,11 @@
 # Session handoff, 2026-12-27
 
-Everything is on `master` and pushed. All 345 tests pass.
+Everything is on `master` and pushed. All 374 tests pass.
 
-## Next: IMG-001, then IMG-002
+## Next: IMG-002
 
-Martin wants charts, AI images and outside photos in a document, in this order. The charts are built.
+Martin wants charts, AI images and outside photos in a document, in this order. Charts and AI images are built.
 
-- **IMG-001**, the chat makes an AI image, with a preview (Insert, Again, Cancel). Needs an image model with its own key: Anthropic has
-  none, so Martin needs an OpenAI or Google key. No design yet.
 - **IMG-002**, a search window for outside photos from Openverse, with a credit line. Read the official terms of Openverse first. The chat
   still never loads a picture from the web by itself (D3). No design yet.
 
@@ -29,6 +27,7 @@ Martin wants charts, AI images and outside photos in a document, in this order. 
 | DOC-002 | `6286fdd` | MIT licence |
 | CHART-001 | `10efede` | Charts in a Word document are shown, and stay when it is saved |
 | CHART-002 | the commit "CHART-002: The chat can put a real Word chart in the document" | Three chat tools: a chart from the document, a chart from the merge data, changing a chart |
+| IMG-001 | the commit "IMG-001: The chat can have a picture made and put it in the document" | A window with the description, Make, Again, Insert; button Image Model on the AI page |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.
@@ -36,6 +35,9 @@ message by mistake; the commit after it has the right text.
 ## Still to do
 
 - AI-004, a question for Martin: while merged data is showing, the chat reads the filled-in values of that one record. Is that wanted?
+- AI images: Martin tried it with his Google key on 2026-12-27, in the build from before the last fixes, and it worked. Not tried: OpenAI, xAI, and
+  what a real error of a provider looks like in the window.
+- AI images, decided by Claude and open for a veto: see Filled in (Claude) in `docs/plans/2026-12-27-images-design.md`.
 - Charts, decided by Claude and open for a veto: see the last part of `docs/plans/2026-12-27-charts.md`.
 - The chart fixes after the second Gemini review (about 100 lines) were read by no reviewer; they are listed at the end of
   `docs/reviews/2026-12-27-chart-002/round-2-implementation-decisions.md`.
@@ -59,12 +61,17 @@ message by mistake; the commit after it has the right text.
   document without a word. `Form1` does it; a new way to start Woord has to do it too.
 - Charts: a change to an existing chart is not in Undo and does not set `Modified`. `Edit` in `DocumentTools.Charts.cs` changes a copy and
   swaps it in; use that for every new kind of change.
+- The fixes after the second review of IMG-001 were tested but not read by a reviewer: see `docs/reviews/2026-12-27-img-001/round-2-implementation-decisions.md`.
+- DevExpress: `InsertDocumentContent` replaces the theme of the document, outside Undo. `Section.Page` gives the paper upright, also for a landscape
+  page, and equal columns come back as if there were no margins: use `DocumentTools.TextSize`.
+- LLMTornado: the message of an exception holds the headers of the request with the API key. Always go through `AiClient.Readable`. Google does not
+  look at `ApiUrlFormat`; a test redirects it with `UrlResolver`.
 - `Revisions.Get(range)` misses a revision that is wider than the range.
 - A test that calls a tool between `BeginUpdateHeader` and `EndUpdateHeader` hangs.
 - `Woord.Tests.exe --resave <from> <to>` opens and saves a file with the real `Form1`, in a process of its own.
 - The tests can run in three parts at the same time after one build (`dotnet test --no-build --filter`): Chart, Macro, the rest.
   That takes half a minute. Use `FullyQualifiedName~`; `Name~` finds nothing.
-- `docs/design.md` has the decisions (D1 to D11) as built.
+- `docs/design.md` has the decisions (D1 to D12) as built.
 - `Woord.exe <file>` opens a document or a workbook, `Woord.exe /sheet` an empty workbook.
 - The AI client can be registered once per process, so a test process can have only one `Form1` or `SheetForm`.
 - `EditorLocks` reads an internal member of DevExpress to repair the editor after a macro that breaks off; the tests

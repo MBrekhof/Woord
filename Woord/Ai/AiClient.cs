@@ -34,7 +34,7 @@ public sealed partial class AiClient(Func<AiProfile?> active) : IChatClient
         var (client, profile) = Inner();
         var (prepared, preparedOptions) = Prepare(messages, options, profile);
         try { return await client.GetResponseAsync(prepared, preparedOptions, cancellationToken); }
-        catch (Exception e) when (!cancellationToken.IsCancellationRequested) { throw Readable(e); }
+        catch (Exception e) when (!cancellationToken.IsCancellationRequested) { throw Readable(e, profile.ApiKey); }
     }
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -54,16 +54,25 @@ public sealed partial class AiClient(Func<AiProfile?> active) : IChatClient
                     yield break;
                 }
             }
-            catch (Exception e) when (!cancellationToken.IsCancellationRequested) { throw Readable(e); }
+            catch (Exception e) when (!cancellationToken.IsCancellationRequested) { throw Readable(e, profile.ApiKey); }
             finished |= updates.Current.FinishReason != null;
             yield return updates.Current;
         }
     }
 
-    /// <summary>Providers answer with JSON when something is wrong; the message in it is the part to read.</summary>
-    internal static Exception Readable(Exception e) =>
-        Message().Matches(e.Message) is [.., var last] && JsonSerializer.Deserialize<string>(last.Groups[1].Value) is { Length: > 0 } text ? new HttpRequestException(text, e)
-        : string.IsNullOrWhiteSpace(e.Message) ? new HttpRequestException("The provider refused the request without saying why.", e) : e;
+    /// <summary>
+    /// Providers answer with JSON when something is wrong; the message in it is the part to read. LLMTornado puts the request behind it with
+    /// all its headers, so with the API key. That is why the exception itself does not come along either.
+    /// </summary>
+    internal static Exception Readable(Exception e, string key = "")
+    {
+        var text = Request().Replace(e.Message, "");
+        if (Message().Matches(text) is [.., var last] && JsonSerializer.Deserialize<string>(last.Groups[1].Value) is { Length: > 0 } said) text = said;
+        if (key.Length >= 8) text = text.Replace(key, "***"); // a shorter one is a word for a server of one's own
+        return new HttpRequestException(string.IsNullOrWhiteSpace(text) ? "The provider refused the request without saying why." : text.Trim());
+    }
+
+    [GeneratedRegex("""\.\s+Request: \{.*""", RegexOptions.Singleline)] private static partial Regex Request();
 
     [GeneratedRegex("""\"message\"\s*:\s*("(?:[^"\\]|\\.)*")""")] private static partial Regex Message();
 
