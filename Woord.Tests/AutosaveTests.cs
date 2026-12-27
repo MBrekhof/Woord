@@ -188,6 +188,28 @@ public sealed class AutosaveTests : IDisposable
         Gone(() => editor.LoadDocument(path));
         Gone(() => editor.CreateNewDocument());
 
+        // A PDF is a copy, so the document is still not saved.
+        editor.Document.AppendText("not in a file yet");
+        Look();
+        Assert.Contains("is a copy", Assert.Single(Answer(DialogResult.OK, () => Assert.False(form.SaveTo(Path.Combine(folder, "letter.pdf"), Form1.Pdf, saveAs: true)))));
+        Assert.True(File.Exists(Path.Combine(folder, "letter.pdf")));
+        Assert.True(editor.Modified);
+        Assert.Equal("New document* - Woord", form.Text);
+        Assert.Contains("not in a file yet", TextOfCopy());
+        editor.CreateNewDocument();
+
+        // With a name, the next Save goes to the document and not to the PDF.
+        editor.LoadDocument(path);
+        editor.Document.AppendText("after the pdf");
+        Answer(DialogResult.OK, () => Assert.False(form.SaveTo(Path.Combine(folder, "second.pdf"), Form1.Pdf, saveAs: true)));
+        Assert.True(form.Save());
+        Assert.False(editor.Modified);
+        Assert.Equal("%PDF"u8.ToArray(), File.ReadAllBytes(Path.Combine(folder, "second.pdf"))[..4]);
+        editor.CreateNewDocument();
+        editor.LoadDocument(path);
+        Assert.Contains("after the pdf", editor.Text);
+        editor.CreateNewDocument();
+
         // A document with a password has a copy with that password, and without it the copy is not lost.
         editor.Document.AppendText("hidden");
         editor.Document.Encryption.Password = "secret";

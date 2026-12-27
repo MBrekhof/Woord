@@ -285,7 +285,7 @@ namespace Woord
             }
         }
 
-        /// <summary>False when the user cancelled, or when it went wrong and the user has been told.</summary>
+        /// <summary>False when the document itself is not saved: cancelled, a PDF, or it went wrong. The user knows by then.</summary>
         bool SaveOrTell(bool ask = false)
         {
             try { return Save(ask); }
@@ -300,26 +300,35 @@ namespace Woord
         internal bool Save(bool ask = false)
         {
             var options = richEditControl.Options.DocumentSaveOptions;
-            if (!ask && !string.IsNullOrEmpty(options.CurrentFileName) && options.CurrentFormat != DocumentFormat.Undefined)
-            {
-                SaveTo(options.CurrentFileName, options.CurrentFormat, saveAs: false);
-                return true;
-            }
+            // A macro that calls SaveDocumentAs itself can leave a PDF as the file of the document; saving into that would never end.
+            if (!ask && !string.IsNullOrEmpty(options.CurrentFileName) && options.CurrentFormat != DocumentFormat.Undefined && options.CurrentFormat != Pdf)
+                return SaveTo(options.CurrentFileName, options.CurrentFormat, saveAs: false);
             using var dialog = new DocumentExportHelper(EditorLocks.ModelOf(((IRichEditControl)richEditControl).InnerControl));
             if (dialog.InvokeExportDialog(this, richEditControl.GetService<IDocumentExportManagerService>()) is not { } target) return false;
-            SaveTo(target.FileName, target.Exporter.Format, saveAs: true);
-            return true;
+            return SaveTo(target.FileName, target.Exporter.Format, saveAs: true);
         }
 
-        /// <summary>What the editor does itself, except that the old file stays until the new one is whole.</summary>
-        internal void SaveTo(string path, DocumentFormat format, bool saveAs)
+        internal static readonly DocumentFormat Pdf = new DevExpress.XtraRichEdit.Export.PdfDocumentExporter().Format; // DocumentFormat.Pdf is internal
+
+        /// <summary>
+        /// What the editor does itself, except for two things. The old file stays until the new one is whole. And a PDF is a copy, as in the
+        /// Excel window: the editor would go on with the PDF and call the document saved.
+        /// </summary>
+        internal bool SaveTo(string path, DocumentFormat format, bool saveAs)
         {
+            var pdf = format == Pdf;
             Cursor.Current = Cursors.WaitCursor;
-            try { SafeFile.Write(path, stream => SaveDocumentToStream(((IRichEditControl)richEditControl).InnerControl, stream, new(format, path, null), saveAs)); }
+            try { SafeFile.Write(path, pdf ? richEditControl.ExportToPdf : stream => SaveDocumentToStream(((IRichEditControl)richEditControl).InnerControl, stream, new(format, path, null), saveAs)); }
             finally { Cursor.Current = Cursors.Default; }
+            if (pdf)
+            {
+                if (richEditControl.Modified) XtraMessageBox.Show(this, $"{Path.GetFileName(path)} is a copy. The changes in the document itself have not been saved yet.", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return !richEditControl.Modified;
+            }
             var options = richEditControl.Options.DocumentSaveOptions;
             (options.CurrentFileName, options.CurrentFormat) = (path, format);
             richEditControl.Modified = false;
+            return true;
         }
 
         // Internal to DevExpress, so check it at the next upgrade. The public ones do not know the path (the pictures of HTML need

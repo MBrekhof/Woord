@@ -14,7 +14,7 @@ Martin approved these cards on 2026-12-27; the details are on the board. The ord
 3. **DATA-002**, the chat writes a query and the user runs it. Needs DATA-001.
 4. **AI-005**, AI edits as tracked changes.
 
-New, from XLS-002: **PDF-003**, Save As PDF in the Word window counts the document itself as saved. Martin decided: a PDF becomes a copy, as in the Excel window. **DOC-003**, screenshots of a chart and of images in the README, asked by Martin.
+**DOC-003**, screenshots of a chart and of images in the README, asked by Martin.
 
 IMG-002 can go anywhere in between:
 
@@ -43,6 +43,7 @@ IMG-002 can go anywhere in between:
 | INST-001 | the commit "INST-001: Install and upgrade Woord with one script" | `install.ps1` instead of ClickOnce, chosen by Martin |
 | XLS-002 | the commit "XLS-002: A save that fails halfway keeps the old file" | `SafeFile`: both windows, Export to PDF and the mail merge write beside the file and swap |
 | APP-002 | the commit "APP-002: Autosave" | Both windows keep a copy of unsaved work, renewed every minute, and offer it after a crash |
+| PDF-003 | the commit "PDF-003: Save As PDF makes a copy" | The Word window goes on with the document, says so when it has unsaved changes, and stays open on closing |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.

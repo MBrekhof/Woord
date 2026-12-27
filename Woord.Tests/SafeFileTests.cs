@@ -197,15 +197,16 @@ public sealed class SafeFileTests : IDisposable
         foreach (var (exporter, i) in exporters.Select((e, i) => (e, i)))
         {
             var file = Path.Combine(folder, $"as{i}.{exporter.Filter.Extensions[0]}");
-            var before = options.CurrentFileName;
-            form.SaveTo(file, exporter.Format, saveAs: true);
+            var before = (options.CurrentFileName, options.CurrentFormat, editor.Document.DocumentProperties.Revision);
+            Assert.True(form.SaveTo(file, exporter.Format, saveAs: true)); // nothing in it that is not saved
             Assert.True(new FileInfo(file).Length > 0, file);
-            Assert.Equal(file, options.CurrentFileName);
-            if (file.EndsWith(".pdf"))
+            if (!file.EndsWith(".pdf")) Assert.Equal(file, options.CurrentFileName);
+            else
             {
+                Assert.Equal(before, (options.CurrentFileName, options.CurrentFormat, editor.Document.DocumentProperties.Revision)); // a copy
                 using var stream = File.OpenRead(file);
                 using var pdf = new DevExpress.Docs.Pdf.PdfDocument(stream);
-                Assert.Equal(Path.GetFileNameWithoutExtension(before), pdf.Metadata.DocumentInfo.Title); // the name of the document
+                Assert.Equal(Path.GetFileNameWithoutExtension(before.CurrentFileName), pdf.Metadata.DocumentInfo.Title); // the name of the document
             }
             if (exporter.Format == DocumentFormat.Html) Assert.True(Directory.Exists(Path.ChangeExtension(file, null) + "_files"), "the pictures of " + file);
             if (exporter.Format == DocumentFormat.Html || exporter.Format == DocumentFormat.Mht) Assert.DoesNotContain("~", File.ReadAllText(file));

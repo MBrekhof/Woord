@@ -60,7 +60,8 @@ View Merged Data buttons work. Added: record navigation, and Finish: one merged 
 with a file name pattern such as `Letter {LastName}`. Database values are read only; the query runs as typed because the
 user owns the connection.
 
-**D6. PDF out.** `RichEditControl.ExportToPdf`, plus Save As PDF in the ribbon.
+**D6. PDF out.** `RichEditControl.ExportToPdf`, plus Save As PDF in the ribbon. Both make a copy: the window goes on with the document, which is
+not saved by it (chosen by Martin). Plain text, RTF and HTML do become the document, as in the editor of DevExpress.
 
 **D7. PDF to document.** `PdfToDocumentConverter` reads text, pictures, ruling lines and form values; `PdfLayout`
 rebuilds lines, paragraphs, columns, tables, headings, headers and footers from their positions; the converter writes

@@ -1,0 +1,117 @@
+diff --git a/Woord.Tests/AutosaveTests.cs b/Woord.Tests/AutosaveTests.cs
+index 3aa072c..965f37b 100644
+--- a/Woord.Tests/AutosaveTests.cs
++++ b/Woord.Tests/AutosaveTests.cs
+@@ -188,6 +188,16 @@ public sealed class AutosaveTests : IDisposable
+         Gone(() => editor.LoadDocument(path));
+         Gone(() => editor.CreateNewDocument());
+ 
++        // A PDF is a copy, so the document is still not saved.
++        editor.Document.AppendText("not in a file yet");
++        Look();
++        Assert.Contains("is a copy", Assert.Single(Answer(DialogResult.OK, () => Assert.False(form.SaveTo(Path.Combine(folder, "letter.pdf"), Form1.Pdf, saveAs: true)))));
++        Assert.True(File.Exists(Path.Combine(folder, "letter.pdf")));
++        Assert.True(editor.Modified);
++        Assert.Equal("New document* - Woord", form.Text);
++        Assert.Contains("not in a file yet", TextOfCopy());
++        editor.CreateNewDocument();
++
+         // A document with a password has a copy with that password, and without it the copy is not lost.
+         editor.Document.AppendText("hidden");
+         editor.Document.Encryption.Password = "secret";
+diff --git a/Woord.Tests/SafeFileTests.cs b/Woord.Tests/SafeFileTests.cs
+index de7f9ec..34d2a45 100644
+--- a/Woord.Tests/SafeFileTests.cs
++++ b/Woord.Tests/SafeFileTests.cs
+@@ -197,15 +197,16 @@ public sealed class SafeFileTests : IDisposable
+         foreach (var (exporter, i) in exporters.Select((e, i) => (e, i)))
+         {
+             var file = Path.Combine(folder, $"as{i}.{exporter.Filter.Extensions[0]}");
+-            var before = options.CurrentFileName;
+-            form.SaveTo(file, exporter.Format, saveAs: true);
++            var before = (options.CurrentFileName, options.CurrentFormat, editor.Document.DocumentProperties.Revision);
++            Assert.True(form.SaveTo(file, exporter.Format, saveAs: true)); // nothing in it that is not saved
+             Assert.True(new FileInfo(file).Length > 0, file);
+-            Assert.Equal(file, options.CurrentFileName);
+-            if (file.EndsWith(".pdf"))
++            if (!file.EndsWith(".pdf")) Assert.Equal(file, options.CurrentFileName);
++            else
+             {
++                Assert.Equal(before, (options.CurrentFileName, options.CurrentFormat, editor.Document.DocumentProperties.Revision)); // a copy
+                 using var stream = File.OpenRead(file);
+                 using var pdf = new DevExpress.Docs.Pdf.PdfDocument(stream);
+-                Assert.Equal(Path.GetFileNameWithoutExtension(before), pdf.Metadata.DocumentInfo.Title); // the name of the document
++                Assert.Equal(Path.GetFileNameWithoutExtension(before.CurrentFileName), pdf.Metadata.DocumentInfo.Title); // the name of the document
+             }
+             if (exporter.Format == DocumentFormat.Html) Assert.True(Directory.Exists(Path.ChangeExtension(file, null) + "_files"), "the pictures of " + file);
+             if (exporter.Format == DocumentFormat.Html || exporter.Format == DocumentFormat.Mht) Assert.DoesNotContain("~", File.ReadAllText(file));
+diff --git a/Woord/Form1.cs b/Woord/Form1.cs
+index 75bfdb9..dc629b3 100644
+--- a/Woord/Form1.cs
++++ b/Woord/Form1.cs
+@@ -285,7 +285,7 @@ namespace Woord
+             }
+         }
+ 
+-        /// <summary>False when the user cancelled, or when it went wrong and the user has been told.</summary>
++        /// <summary>False when the document itself is not saved: cancelled, a PDF, or it went wrong. The user knows by then.</summary>
+         bool SaveOrTell(bool ask = false)
+         {
+             try { return Save(ask); }
+@@ -301,25 +301,33 @@ namespace Woord
+         {
+             var options = richEditControl.Options.DocumentSaveOptions;
+             if (!ask && !string.IsNullOrEmpty(options.CurrentFileName) && options.CurrentFormat != DocumentFormat.Undefined)
+-            {
+-                SaveTo(options.CurrentFileName, options.CurrentFormat, saveAs: false);
+-                return true;
+-            }
++                return SaveTo(options.CurrentFileName, options.CurrentFormat, saveAs: false);
+             using var dialog = new DocumentExportHelper(EditorLocks.ModelOf(((IRichEditControl)richEditControl).InnerControl));
+             if (dialog.InvokeExportDialog(this, richEditControl.GetService<IDocumentExportManagerService>()) is not { } target) return false;
+-            SaveTo(target.FileName, target.Exporter.Format, saveAs: true);
+-            return true;
++            return SaveTo(target.FileName, target.Exporter.Format, saveAs: true);
+         }
+ 
+-        /// <summary>What the editor does itself, except that the old file stays until the new one is whole.</summary>
+-        internal void SaveTo(string path, DocumentFormat format, bool saveAs)
++        internal static readonly DocumentFormat Pdf = new DevExpress.XtraRichEdit.Export.PdfDocumentExporter().Format; // DocumentFormat.Pdf is internal
++
++        /// <summary>
++        /// What the editor does itself, except for two things. The old file stays until the new one is whole. And a PDF is a copy, as in the
++        /// Excel window: the editor would go on with the PDF and call the document saved.
++        /// </summary>
++        internal bool SaveTo(string path, DocumentFormat format, bool saveAs)
+         {
++            var pdf = format == Pdf;
+             Cursor.Current = Cursors.WaitCursor;
+-            try { SafeFile.Write(path, stream => SaveDocumentToStream(((IRichEditControl)richEditControl).InnerControl, stream, new(format, path, null), saveAs)); }
++            try { SafeFile.Write(path, pdf ? richEditControl.ExportToPdf : stream => SaveDocumentToStream(((IRichEditControl)richEditControl).InnerControl, stream, new(format, path, null), saveAs)); }
+             finally { Cursor.Current = Cursors.Default; }
++            if (pdf)
++            {
++                if (richEditControl.Modified) XtraMessageBox.Show(this, $"{Path.GetFileName(path)} is a copy. The changes in the document itself have not been saved yet.", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Information);
++                return !richEditControl.Modified;
++            }
+             var options = richEditControl.Options.DocumentSaveOptions;
+             (options.CurrentFileName, options.CurrentFormat) = (path, format);
+             richEditControl.Modified = false;
++            return true;
+         }
+ 
+         // Internal to DevExpress, so check it at the next upgrade. The public ones do not know the path (the pictures of HTML need
+diff --git a/docs/design.md b/docs/design.md
+index c4c6856..23f9ec5 100644
+--- a/docs/design.md
++++ b/docs/design.md
+@@ -60,7 +60,8 @@ View Merged Data buttons work. Added: record navigation, and Finish: one merged
+ with a file name pattern such as `Letter {LastName}`. Database values are read only; the query runs as typed because the
+ user owns the connection.
+ 
+-**D6. PDF out.** `RichEditControl.ExportToPdf`, plus Save As PDF in the ribbon.
++**D6. PDF out.** `RichEditControl.ExportToPdf`, plus Save As PDF in the ribbon. Both make a copy: the window goes on with the document, which is
++not saved by it (chosen by Martin). Plain text, RTF and HTML do become the document, as in the editor of DevExpress.
+ 
+ **D7. PDF to document.** `PdfToDocumentConverter` reads text, pictures, ruling lines and form values; `PdfLayout`
+ rebuilds lines, paragraphs, columns, tables, headings, headers and footers from their positions; the converter writes
