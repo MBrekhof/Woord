@@ -5,9 +5,18 @@ are merged and hold nothing extra. `Woord/Properties/` (a ClickOnce publish prof
 
 Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card that changes the app, `install.ps1` upgrades it; Woord has to be closed.
 
-## Next: IMG-002
+## Next
 
-Martin wants charts, AI images and outside photos in a document, in this order. Charts and AI images are built.
+Martin approved these cards on 2026-12-27; the details are on the board. The order is a proposal of Claude, one card per session:
+
+1. **XLS-002**, a save that fails halfway may lose the workbook: find out whether it is true, and fix it.
+2. **APP-002**, autosave, so that a crash does not lose unsaved work.
+3. **APP-001**, an app icon (Claude draws a few, Martin chooses) and a splash screen, only when no other Woord is open.
+4. **DATA-001**, a Data tab with named connections; then **XLS-003**, an Excel sheet as source and a query result as workbook.
+5. **DATA-002**, the chat writes a query and the user runs it. Needs DATA-001.
+6. **AI-005**, AI edits as tracked changes.
+
+IMG-002 can go anywhere in between:
 
 - **IMG-002**, a search window for outside photos from Openverse, with a credit line. Read the official terms of Openverse first. The chat
   still never loads a picture from the web by itself (D3). No design yet.
