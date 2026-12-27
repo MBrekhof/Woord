@@ -25,6 +25,20 @@ static class Program
             Thread.Sleep(60000);
             return;
         }
+        if (args is ["--resave", var from, var to]) // ChartTests: what Woord's own window makes of a file
+        {
+            var window = new Thread(() =>
+            {
+                using var form = new Form1();
+                var editor = form.Controls.OfType<DevExpress.XtraRichEdit.RichEditControl>().Single();
+                editor.LoadDocument(from);
+                editor.SaveDocument(to, DevExpress.XtraRichEdit.DocumentFormat.OpenXml);
+            });
+            window.SetApartmentState(ApartmentState.STA);
+            window.Start();
+            window.Join();
+            return;
+        }
         if (args is not ["--mcp", ..]) return; // the test runner does not come this way
         static McpServerTool Tool(Delegate method, string name, bool readOnly = false) => McpServerTool.Create(method, new() { Name = name, ReadOnly = readOnly, Description = "About " + name });
         if (args.Contains("refuse"))

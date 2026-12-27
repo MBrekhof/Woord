@@ -15,6 +15,8 @@ Excel.
   PDFs must be recognised by magic bytes before `LoadDocument`.
 - `DevExpress.Docs.Pdf` (new PDF API) exposes `Page.Fragments`: `TextFragment` has text, location, font family, size,
   bold/italic, colour; `ImageFragment` has the image.
+- An editor drops the charts of a document while loading it, unless `OfficeCharts.Instance.ActivateWinFormsCharts()` ran before
+  the editor was created. The constructor of `Form1` does that; another way to start Woord has to do it too.
 - The RichEditControl has the whole merge engine (`Options.MailMerge.DataSource`, `Document.MailMerge`) and the Mail
   Merge ribbon page is already on the form. Choosing a data source and producing output are missing.
 

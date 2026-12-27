@@ -76,6 +76,7 @@ with Windows 11.
 - A converted PDF keeps text, tables, pictures, headings and columns, but not drawings or coloured backgrounds. All pages get
   the size of the first page.
 - A PDF page that cannot be read stays a picture, and the status bar says so.
+- Charts are lost in OpenDocument files (.odt) and in old Word files (.doc) with a password.
 
 ## Licence
 

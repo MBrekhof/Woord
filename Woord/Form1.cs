@@ -1,9 +1,11 @@
-﻿using DevExpress.XtraBars;
+﻿using DevExpress.Office.Services;
+using DevExpress.XtraBars;
 using DevExpress.XtraBars.Ribbon;
 using DevExpress.XtraEditors;
 using DevExpress.XtraRichEdit;
 using DevExpress.XtraRichEdit.Commands;
 using DevExpress.XtraRichEdit.Services;
+using DevExpress.XtraSpreadsheet.Services;
 using Woord.Macros;
 using Woord.Pdf;
 using Woord.Sheets;
@@ -22,6 +24,8 @@ namespace Woord
 
         public Form1()
         {
+            // Before there is an editor. Without this it drops the charts of a document as it opens, and saving then loses them.
+            OfficeCharts.Instance.ActivateWinFormsCharts();
             InitializeComponent();
             InitializeRibbon();
             InitializeMailMerge();
