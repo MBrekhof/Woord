@@ -45,6 +45,15 @@ dotnet build Woord.slnx
 
 Run the tests with `dotnet test Woord.slnx`.
 
+## Install and upgrade
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+This builds Woord, puts it in `%LOCALAPPDATA%\Programs\Woord` and makes a shortcut in the Start menu. To upgrade, get the new code, close Woord
+and run it again; your settings and macros stay. The version before it is kept beside it in `Woord.old`.
+
 ## Set up the assistant
 
 Choose **Models** on the **AI** page, pick a provider, and fill in the API key and the model. When you use the assistant, the

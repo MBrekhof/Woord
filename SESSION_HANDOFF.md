@@ -1,7 +1,9 @@
 # Session handoff, 2026-12-27
 
 Everything is on `master` and pushed; no card is in progress. All 374 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
-are merged and hold nothing extra. `Woord/Properties/` (a ClickOnce publish profile of Visual Studio) is not in git: Martin decides on that.
+are merged and hold nothing extra. `Woord/Properties/` (a ClickOnce publish profile of Visual Studio) is not in git, and not needed since INST-001.
+
+Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card that changes the app, `install.ps1` upgrades it; Woord has to be closed.
 
 ## Next: IMG-002
 
@@ -29,6 +31,7 @@ Martin wants charts, AI images and outside photos in a document, in this order. 
 | CHART-001 | `10efede` | Charts in a Word document are shown, and stay when it is saved |
 | CHART-002 | `ab7886a` | Three chat tools: a chart from the document, a chart from the merge data, changing a chart |
 | IMG-001 | `8f60fe5` | A window with the description, Make, Again, Insert; button Image Model on the AI page |
+| INST-001 | the commit "INST-001: Install and upgrade Woord with one script" | `install.ps1` instead of ClickOnce, chosen by Martin |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.
