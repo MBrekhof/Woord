@@ -1,6 +1,17 @@
-# Session handoff, 2026-12-26
+# Session handoff, 2026-12-27
 
-Everything is merged into `master` and pushed. All 258 tests pass.
+Everything is on `master` and pushed. All 260 tests pass.
+
+## Next: CHART-002, then IMG-001, then IMG-002
+
+Martin wants charts, AI images and outside photos in a document, in this order.
+
+- **CHART-002**, the chat makes a real Word chart. The design is approved: `docs/plans/2026-12-27-charts-design.md`. Next step is the
+  implementation plan, then a review of the plan, then the build.
+- **IMG-001**, the chat makes an AI image, with a preview (Insert, Again, Cancel). Needs an image model with its own key: Anthropic has
+  none, so Martin needs an OpenAI or Google key. No design yet.
+- **IMG-002**, a search window for outside photos from Openverse, with a credit line. Read the official terms of Openverse first. The chat
+  still never loads a picture from the web by itself (D3). No design yet.
 
 ## Built
 
@@ -17,7 +28,8 @@ Everything is merged into `master` and pushed. All 258 tests pass.
 | REV-002 | `ff6f2fe` | Fixes from a Gemini review of `c18c39f` |
 | MACRO-001 | `4eee4a8`, `149a829` | Macros in C#, with Monaco as code window; fixes from a second Gemini review |
 | MACRO-002 | `54c97ec` | `docs/macros.md`: how to write a macro, with nine examples; README |
-| DOC-002 | the commit with this text | MIT licence |
+| DOC-002 | `6286fdd` | MIT licence |
+| CHART-001 | `10efede` | Charts in a Word document are shown, and stay when it is saved |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.
@@ -39,6 +51,11 @@ message by mistake; the commit after it has the right text.
 
 ## Good to know
 
+- Charts: `OfficeCharts.Instance.ActivateWinFormsCharts()` has to run before an editor is created, or DevExpress drops the charts of a
+  document without a word. `Form1` does it; a new way to start Woord has to do it too.
+- `Woord.Tests.exe --resave <from> <to>` opens and saves a file with the real `Form1`, in a process of its own.
+- The tests can run in three parts at the same time after one build (`dotnet test --no-build --filter`): ChartTests, Macro, the rest.
+  That takes half a minute.
 - `docs/design.md` has the decisions (D1 to D10) as built.
 - `Woord.exe <file>` opens a document or a workbook, `Woord.exe /sheet` an empty workbook.
 - The AI client can be registered once per process, so a test process can have only one `Form1` or `SheetForm`.
