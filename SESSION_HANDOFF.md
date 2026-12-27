@@ -15,7 +15,7 @@ Martin approved these cards on 2026-12-27; the details are on the board. The ord
 4. **DATA-002**, the chat writes a query and the user runs it. Needs DATA-001.
 5. **AI-005**, AI edits as tracked changes.
 
-New, from XLS-002: **PDF-003**, Save As PDF in the Word window counts the document itself as saved. It has a question for Martin.
+New, from XLS-002: **PDF-003**, Save As PDF in the Word window counts the document itself as saved. Martin decided: a PDF becomes a copy, as in the Excel window. **DOC-003**, screenshots of a chart and of images in the README, asked by Martin.
 
 IMG-002 can go anywhere in between:
 
