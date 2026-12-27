@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Data;
 using System.Text;
 using DevExpress.XtraRichEdit;
 using DevExpress.XtraRichEdit.API.Native;
@@ -8,7 +9,7 @@ using Microsoft.Extensions.AI;
 namespace Woord.Ai;
 
 /// <summary>What the chat can do with the open document. Every change is one undo step.</summary>
-public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<string>> mergeFields)
+public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable?> records)
 {
     const int MaxCharacters = 20000;
 
@@ -17,12 +18,15 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
 
     public IEnumerable<AIFunction> Functions() =>
     [
-        Create(ReadDocument, "read_document", "Reads the document as numbered paragraphs, headings marked with # and list items with -. Those marks and the numbers are not part of the text. Long documents come in parts."),
+        Create(ReadDocument, "read_document", "Reads the document as numbered paragraphs, headings marked with # and list items with -. A chart shows as [chart 1: type, title]. Those marks and the numbers are not part of the text. Long documents come in parts."),
         Create(ReadSelection, "read_selection", "Reads the text the user has selected."),
         Create(ReplaceText, "replace_text", "Replaces a piece of text in the document. The text to find must match exactly, capitals included. Keeps the formatting of the text it replaces, unless the new text is Markdown."),
         Create(ReplaceSelection, "replace_selection", "Replaces the text the user has selected."),
         Create(InsertText, "insert_text", "Inserts new text in the document, as new paragraphs after an existing one or at the cursor."),
-        Create(ListMergeFields, "list_merge_fields", "Lists the mail merge fields of the chosen data. In inserted text, {{Name}} becomes a merge field.")
+        Create(ListMergeFields, "list_merge_fields", "Lists the columns of the CSV or database data that the user has chosen, for insert_data_chart and as mail merge fields. In inserted text, {{Name}} becomes a merge field."),
+        Create(InsertChart, "insert_chart", "Puts a chart in the document from numbers that you give: those of a table or text in the document, or of the user. Read them first and never make them up. Afterwards list the numbers you used in your answer."),
+        Create(InsertDataChart, "insert_data_chart", "Puts a chart in the document from the CSV or database data that the user has chosen. Woord calculates the numbers from the rows; you only choose the columns and do not get to see the values."),
+        Create(ChangeChart, "change_chart", "Changes a chart in the document: its type, its title, taking out groups or series by name, or all its numbers.")
     ];
 
     AIFunction Create(Delegate method, string name, string description) => new OnUiThread(AIFunctionFactory.Create(method, name, description), editor);
@@ -31,12 +35,13 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
     {
         var paragraphs = editor.Document.Paragraphs;
         var deleted = Deleted(editor.Document);
+        var charts = Charts();
         var text = new StringBuilder();
         var number = Math.Max(1, first);
         for (; number <= paragraphs.Count && text.Length < MaxCharacters; number++)
         {
             var paragraph = paragraphs[number - 1];
-            var line = Text(editor.Document, paragraph.Range, deleted).Trim();
+            var line = $"{Text(editor.Document, paragraph.Range, deleted).Trim()} {Marks(charts, paragraph.Range)}".Trim();
             var mark = paragraph.OutlineLevel > 0 ? new string('#', paragraph.OutlineLevel) + " " : paragraph.IsInList ? "- " : "";
             if (line.Length > 0) text.AppendLine($"{number}: {mark}{line}");
         }
@@ -54,7 +59,8 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
         try
         {
             var deleted = Deleted(part);
-            return string.Join("\n", editor.Document.Selections.Select(s => Text(part, s, deleted).Trim()));
+            var charts = part.GetSubDocumentType() == SubDocumentType.Main ? Charts() : [];
+            return string.Join("\n", editor.Document.Selections.Select(s => $"{Text(part, s, deleted).Trim()} {Marks(charts, s)}".Trim()));
         }
         finally { selection.EndUpdateDocument(part); }
     }
@@ -75,11 +81,25 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
         return at < end ? text.Append(part.GetText(part.CreateRange(at, end - at), TextOnly)).ToString() : text.ToString();
     }
 
+    IReadOnlyList<string> MergeFields() => records() is { } table ? [.. table.Columns.Cast<DataColumn>().Select(c => c.ColumnName)] : [];
+
     DocumentRange[] Find(string text)
     {
         var found = editor.Document.FindAll(text, SearchOptions.CaseSensitive);
         // A line end within a paragraph (Shift+Enter) reads the same, but is another character.
         return found.Length > 0 || !text.Contains('\n') ? found : editor.Document.FindAll(text.ReplaceLineEndings("\v"), SearchOptions.CaseSensitive);
+    }
+
+    /// <summary>The last paragraph, or the one that ends the only occurrence of a text.</summary>
+    Paragraph? FindParagraph(string after, bool atEnd, out string problem)
+    {
+        var document = editor.Document;
+        problem = "";
+        if (atEnd) return document.Paragraphs[^1];
+        var found = Find(after);
+        if (found.Length == 1) return document.Paragraphs.Get(found[0].End.ToInt() > found[0].Start.ToInt() ? document.CreatePosition(found[0].End.ToInt() - 1) : found[0].Start);
+        problem = found.Length == 0 ? "the text to insert after is not in the document." : $"the text to insert after occurs {found.Length} times. Take more of it.";
+        return null;
     }
 
     string ReplaceText(
@@ -141,14 +161,7 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
         var document = editor.Document;
         if (at_end || !string.IsNullOrEmpty(after))
         {
-            Paragraph paragraph;
-            if (at_end) paragraph = document.Paragraphs[^1];
-            else
-            {
-                var found = Find(after);
-                if (found.Length != 1) return found.Length == 0 ? "Error: the text to insert after is not in the document." : $"Error: the text to insert after occurs {found.Length} times. Take more of it.";
-                paragraph = document.Paragraphs.Get(found[0].End.ToInt() > found[0].Start.ToInt() ? document.CreatePosition(found[0].End.ToInt() - 1) : found[0].Start);
-            }
+            if (FindParagraph(after, at_end, out var problem) is not { } paragraph) return $"Error: {problem}";
             Change(document, () =>
             {
                 var end = document.CreatePosition(paragraph.Range.End.ToInt() - 1);
@@ -158,7 +171,7 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
                     document.InsertText(end, "\r\n");
                     end = document.CreatePosition(at + 1);
                 }
-                Markdown.Insert(document, end, text, mergeFields(), normal: paragraph.OutlineLevel > 0); // no second heading
+                Markdown.Insert(document, end, text, MergeFields(), normal: paragraph.OutlineLevel > 0); // no second heading
             });
         }
         else
@@ -170,7 +183,7 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
                 Change(part, () =>
                 {
                     var (at, size) = (caret.ToInt(), part.Range.Length);
-                    Markdown.Insert(part, caret, text, mergeFields());
+                    Markdown.Insert(part, caret, text, MergeFields());
                     Break(part, at, at + part.Range.Length - size, text);
                 });
             }
@@ -179,7 +192,7 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
         return "Inserted.";
     }
 
-    string ListMergeFields() => mergeFields() is { Count: > 0 } names ? string.Join("\n", names) : "No mail merge data has been chosen. The user can do that on the Mail Merge page, under Select Data.";
+    string ListMergeFields() => MergeFields() is { Count: > 0 } names ? string.Join("\n", names) : "No mail merge data has been chosen. The user can do that on the Mail Merge page, under Select Data.";
 
     /// <summary>The new text goes in first, inside the old, so that it takes over the formatting. True when the end of the paragraph was asked for but stayed.</summary>
     bool Replace(SubDocument document, DocumentRange range, string text)
@@ -199,13 +212,13 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
         {
             if (length > 0) document.Delete(document.CreateRange(start, length));
             start = first.ToInt();
-            var blocks = Markdown.Insert(document, document.CreatePosition(start), text, mergeFields());
+            var blocks = Markdown.Insert(document, document.CreatePosition(start), text, MergeFields());
             Break(document, start, blocks.End.ToInt(), text);
             return stays;
         }
         // One character in from the start, so that the formatting is that of the old text and not of what comes before it.
         var before = document.Range.Length;
-        var added = Markdown.Insert(document, document.CreatePosition(start + Math.Min(1, length)), text, mergeFields());
+        var added = Markdown.Insert(document, document.CreatePosition(start + Math.Min(1, length)), text, MergeFields());
         var inserted = document.Range.Length - before;
         if (length > 1) document.Delete(document.CreateRange(start + 1 + inserted, length - 1));
         if (length > 0) document.Delete(document.CreateRange(start, 1));

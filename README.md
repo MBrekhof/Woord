@@ -9,6 +9,8 @@ WinForms and DevExpress 26.2.
 
 - **Chat about the document.** The assistant reads the open document and changes it when you ask. Every change is one step in
   Undo. Select text and right-click it to proofread, translate, summarize or rewrite it.
+- **Charts.** "Make a bar chart of the table under Results", or "a pie chart of the number of customers per city" from the data
+  of the mail merge. It becomes a real Word chart, and the chat can change it: another type, another title, leave something out.
 - **Your choice of model.** OpenAI, Anthropic, Google, Mistral, DeepSeek, Groq, xAI, Cohere, OpenRouter, or a server of your
   own such as Ollama or LM Studio.
 - **MCP servers.** Give the chat extra tools to look things up outside the document. Woord shows what a tool is about to send
@@ -46,6 +48,10 @@ Run the tests with `dotnet test Woord.slnx`.
 Choose **Models** on the **AI** page, pick a provider, and fill in the API key and the model. When you use the assistant, the
 text it reads goes to that provider. With a model on your own computer it stays there.
 
+For a chart from a CSV file or database, Woord does the calculations itself. The provider gets the names of the columns and
+counts such as "14 groups from 200 rows", not the rows. (A filled-in letter on the screen is text that the assistant can read, with the
+values of that one record in it.)
+
 Woord keeps its settings in `%APPDATA%\Woord\settings.json`. API keys and database connection strings are in there as plain
 text, so do not share that file.
 
@@ -76,6 +82,7 @@ with Windows 11.
 - A converted PDF keeps text, tables, pictures, headings and columns, but not drawings or coloured backgrounds. All pages get
   the size of the first page.
 - A PDF page that cannot be read stays a picture, and the status bar says so.
+- A chart shows the numbers of the moment it was made. It does not follow the document, the CSV file or the database.
 - Charts are lost in OpenDocument files (.odt) and in old Word files (.doc) with a password.
 
 ## Licence

@@ -1,3 +1,4 @@
+using System.Data;
 using System.Windows.Forms;
 using DevExpress.XtraRichEdit;
 using DevExpress.XtraRichEdit.Export;
@@ -8,10 +9,16 @@ namespace Woord.Tests;
 
 public class DocumentToolsTests
 {
-    static readonly string[] Fields = ["Name", "Last name"];
+    static DataTable Records()
+    {
+        var table = new DataTable();
+        table.Columns.Add("Name");
+        table.Columns.Add("Last name");
+        return table;
+    }
 
     /// <summary>Runs on a UI thread with a message loop, and calls the tools from a worker thread, as the chat does.</summary>
-    static void With(string text, Func<RichEditControl, Func<string, object?, string>, Task> test)
+    internal static void With(string text, Func<RichEditControl, Func<string, object?, string>, Task> test, DataTable? records = null)
     {
         Exception? failure = null;
         var thread = new Thread(() =>
@@ -25,7 +32,7 @@ public class DocumentToolsTests
                 {
                     editor.Document.Text = text;
                     editor.ClearUndo();
-                    var tools = new DocumentTools(editor, () => Fields).Functions().ToDictionary(f => f.Name);
+                    var tools = new DocumentTools(editor, () => records ?? Records()).Functions().ToDictionary(f => f.Name);
                     await test(editor, (name, arguments) =>
                     {
                         var call = Task.Run(async () => (await tools[name].InvokeAsync(new AIFunctionArguments(
@@ -333,7 +340,7 @@ public class DocumentToolsTests
 
     [Fact]
     public void Every_parameter_has_one_type() => With("", async (editor, call) =>
-        Assert.DoesNotContain("null", string.Concat(new DocumentTools(editor, () => Fields).Functions().Select(f => f.JsonSchema.GetProperty("properties").ToString().Replace("\"default\": null", "")))));
+        Assert.DoesNotContain("null", string.Concat(new DocumentTools(editor, Records).Functions().Select(f => f.JsonSchema.GetProperty("properties").ToString().Replace("\"default\": null", "")))));
 
     [Fact]
     public void Leaves_a_read_only_document_alone() => With("One.", async (editor, call) =>

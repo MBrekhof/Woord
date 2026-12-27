@@ -1,13 +1,11 @@
 # Session handoff, 2026-12-27
 
-Everything is on `master` and pushed. All 260 tests pass.
+Everything is on `master` and pushed. All 345 tests pass.
 
-## Next: CHART-002, then IMG-001, then IMG-002
+## Next: IMG-001, then IMG-002
 
-Martin wants charts, AI images and outside photos in a document, in this order.
+Martin wants charts, AI images and outside photos in a document, in this order. The charts are built.
 
-- **CHART-002**, the chat makes a real Word chart. The design is approved: `docs/plans/2026-12-27-charts-design.md`. Next step is the
-  implementation plan, then a review of the plan, then the build.
 - **IMG-001**, the chat makes an AI image, with a preview (Insert, Again, Cancel). Needs an image model with its own key: Anthropic has
   none, so Martin needs an OpenAI or Google key. No design yet.
 - **IMG-002**, a search window for outside photos from Openverse, with a credit line. Read the official terms of Openverse first. The chat
@@ -30,12 +28,18 @@ Martin wants charts, AI images and outside photos in a document, in this order.
 | MACRO-002 | `54c97ec` | `docs/macros.md`: how to write a macro, with nine examples; README |
 | DOC-002 | `6286fdd` | MIT licence |
 | CHART-001 | `10efede` | Charts in a Word document are shown, and stay when it is saved |
+| CHART-002 | the commit "CHART-002: The chat can put a real Word chart in the document" | Three chat tools: a chart from the document, a chart from the merge data, changing a chart |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.
 
 ## Still to do
 
+- AI-004, a question for Martin: while merged data is showing, the chat reads the filled-in values of that one record. Is that wanted?
+- Charts, decided by Claude and open for a veto: see the last part of `docs/plans/2026-12-27-charts.md`.
+- The chart fixes after the second Gemini review (about 100 lines) were read by no reviewer; they are listed at the end of
+  `docs/reviews/2026-12-27-chart-002/round-2-implementation-decisions.md`.
+- The charts were tried with a scripted model only, not with a real one, and the saved files were not opened in Word itself.
 - Macros, decided by Claude and open for a veto: a small Monaco host of our own instead of a copy of the DevExpress example; Run
   saves the macro first; after a freeze the next window offers the document as it was before the macro.
 - The fixes after the second Gemini review of the macros (about 40 lines) were read by no reviewer; they are listed at the end
@@ -53,10 +57,14 @@ message by mistake; the commit after it has the right text.
 
 - Charts: `OfficeCharts.Instance.ActivateWinFormsCharts()` has to run before an editor is created, or DevExpress drops the charts of a
   document without a word. `Form1` does it; a new way to start Woord has to do it too.
+- Charts: a change to an existing chart is not in Undo and does not set `Modified`. `Edit` in `DocumentTools.Charts.cs` changes a copy and
+  swaps it in; use that for every new kind of change.
+- `Revisions.Get(range)` misses a revision that is wider than the range.
+- A test that calls a tool between `BeginUpdateHeader` and `EndUpdateHeader` hangs.
 - `Woord.Tests.exe --resave <from> <to>` opens and saves a file with the real `Form1`, in a process of its own.
-- The tests can run in three parts at the same time after one build (`dotnet test --no-build --filter`): ChartTests, Macro, the rest.
-  That takes half a minute.
-- `docs/design.md` has the decisions (D1 to D10) as built.
+- The tests can run in three parts at the same time after one build (`dotnet test --no-build --filter`): Chart, Macro, the rest.
+  That takes half a minute. Use `FullyQualifiedName~`; `Name~` finds nothing.
+- `docs/design.md` has the decisions (D1 to D11) as built.
 - `Woord.exe <file>` opens a document or a workbook, `Woord.exe /sheet` an empty workbook.
 - The AI client can be registered once per process, so a test process can have only one `Form1` or `SheetForm`.
 - `EditorLocks` reads an internal member of DevExpress to repair the editor after a macro that breaks off; the tests

@@ -1,4 +1,3 @@
-using System.Data;
 using DevExpress.AIIntegration;
 using DevExpress.AIIntegration.WinForms;
 using DevExpress.Utils.Behaviors;
@@ -121,8 +120,7 @@ namespace Woord
             }
             if (chat == null)
             {
-                string[] MergeFields() => records == null ? [] : [.. records.Columns.Cast<DataColumn>().Select(c => c.ColumnName)];
-                chat = new ChatPanel(ai, new DocumentTools(richEditControl, MergeFields), mcp, MacroTool.Create(ProposeMacro)) { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(380) };
+                chat = new ChatPanel(ai, new DocumentTools(richEditControl, () => records), mcp, MacroTool.Create(ProposeMacro)) { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(380) };
                 chatSplitter = new SplitterControl { Dock = DockStyle.Right };
                 Controls.Add(chatSplitter);
                 Controls.Add(chat);

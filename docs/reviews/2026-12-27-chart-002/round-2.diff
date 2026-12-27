@@ -1,0 +1,1437 @@
+diff --git a/Woord.Tests/ChartNumbersTests.cs b/Woord.Tests/ChartNumbersTests.cs
+new file mode 100644
+index 0000000..5e0bec2
+--- /dev/null
++++ b/Woord.Tests/ChartNumbersTests.cs
+@@ -0,0 +1,168 @@
++using System.Data;
++using System.Globalization;
++using Woord.Ai;
++
++namespace Woord.Tests;
++
++public class ChartNumbersTests
++{
++    static DataTable Table(string[] columns, params object?[][] rows)
++    {
++        var table = new DataTable();
++        foreach (var column in columns) table.Columns.Add(column, typeof(object));
++        foreach (var row in rows) table.Rows.Add([.. row.Select(v => v ?? DBNull.Value)]);
++        return table;
++    }
++
++    static DataTable Column(params object?[] values) => Table(["G", "V"], [.. values.Select((v, i) => new[] { $"g{i}", v })]);
++
++    static void In(string culture, Action test)
++    {
++        var before = CultureInfo.CurrentCulture;
++        CultureInfo.CurrentCulture = new CultureInfo(culture, useUserOverride: false);
++        try { test(); }
++        finally { CultureInfo.CurrentCulture = before; }
++    }
++
++    static string Show(ChartNumbers numbers) => string.Join(" ", numbers.Labels.Select((l, i) => $"{l}={string.Join("/", numbers.Series.Select(s => s.Values[i]?.ToString(CultureInfo.InvariantCulture) ?? "."))}"));
++
++    static ChartNumbers From(DataTable table, string calculation = "none", string values = "V", int top = 0, bool scatter = false, string group = "G") =>
++        ChartNumbers.FromRecords(table, group, calculation, values.Split(','), top, scatter, out _);
++
++    // ---------------------------------------------------------------- a table of the model
++
++    [Fact]
++    public void Reads_a_markdown_table() => In("nl-NL", () =>
++    {
++        var numbers = ChartNumbers.FromTable("|  | 2025 | A\\|B |\n|---|:--:|---|\n| Q1 | 10.5 | -3 |\n\n| Q2 | | 0 |");
++        Assert.Equal(["2025", "A|B"], numbers.Series.Select(s => s.Name));
++        Assert.Equal("Q1=10.5/-3 Q2=./0", Show(numbers));
++        Assert.Null(numbers.X);
++        Assert.Equal([1.5, 2], ChartNumbers.FromTable("x | y\n1.5 | 1\n2 | 4").X!);
++    });
++
++    [Theory]
++    [InlineData("| | a |\n|---|---|\n| x | 1,000 |", "\"1,000\" is not a number")]
++    [InlineData("| | a |\n|---|---|\n| x | NaN |", "\"NaN\" is not a number")]
++    [InlineData("| | a |\n|---|---|\n| x | 1e500 |", "\"1e500\" is not a number")]
++    [InlineData("| | a |\n|---|---|\n| x | € 5 |", "\"€ 5\" is not a number")]
++    [InlineData("| | a |\n|---|---|\n| x | 1 | 2 |", "Row 1 of the data has 3 cells and the first row has 2")]
++    [InlineData("just text", "has to be a Markdown table")]
++    [InlineData("", "has to be a Markdown table")]
++    public void Refuses_a_table_that_is_not_clear(string table, string reason) =>
++        Assert.Contains(reason, Assert.Throws<ChartException>(() => ChartNumbers.FromTable(table)).Message);
++
++    // ---------------------------------------------------------------- numbers written as text
++
++    [Theory]
++    [InlineData("nl-NL", "1234,5|10", "1234.5|10", false)]
++    [InlineData("nl-NL", "1.234,50|10", "1234.5|10", false)]
++    [InlineData("nl-NL", "10.5|9.25", "10.5|9.25", false)] // .NET itself reads 105 and 925
++    [InlineData("nl-NL", "1,234.50|7", "1234.5|7", false)]
++    [InlineData("nl-NL", "0.750|1.234", "0.75|1.234", false)] // no thousand starts with 0
++    [InlineData("nl-NL", "1.234|2.500", "1234|2500", true)]
++    [InlineData("nl-NL", "1,000|10,250", "1|10.25", true)]
++    [InlineData("nl-NL", "1.234.567|1", "1234567|1", false)]
++    [InlineData("nl-NL", " 5 |-3|+2|,5", "5|-3|2|0.5", false)]
++    [InlineData("en-US", "1,234.5|10.5", "1234.5|10.5", false)]
++    [InlineData("en-US", "1,234|2,500", "1234|2500", true)]
++    [InlineData("en-US", "1.000|10.250", "1|10.25", true)]
++    [InlineData("en-US", "12|7", "12|7", false)]
++    [InlineData("en-US", "1.200,50|800|0,750", "1200.5|800|0.75", false)] // a Dutch file on an English Windows
++    public void Reads_a_column_one_way(string culture, string texts, string expected, bool uncertain) => In(culture, () =>
++    {
++        var numbers = ChartNumbers.FromRecords(Column([.. texts.Split('|')]), "G", "none", ["V"], 0, scatter: false, out var report);
++        Assert.Equal(expected.Split('|').Select(t => (double?)double.Parse(t, CultureInfo.InvariantCulture)), numbers.Series[0].Values);
++        Assert.Equal(uncertain, report.Contains("can be read in two ways"));
++    });
++
++    [Theory]
++    [InlineData("nl-NL", "1|2|secret|4", 1, 4)]
++    [InlineData("nl-NL", "10,5|10.5|3", 1, 3)] // both ways in one column
++    [InlineData("en-US", "10,5|0.750|1.234,5", 1, 3)]
++    [InlineData("en-US", "€ 5|1e5|12.|--1|1 000", 5, 5)]
++    public void Refuses_a_column_that_is_not_all_numbers(string culture, string texts, int wrong, int filled) => In(culture, () =>
++        Assert.Equal($"{wrong} of {filled} values in V are not numbers.", Assert.Throws<ChartException>(() => From(Column([.. texts.Split('|')]))).Message));
++
++    [Fact]
++    public void Reads_what_a_database_gives()
++    {
++        Assert.Equal([1, 2, 3.5, 4.25, null, null, 6], From(Column(1, 2L, 3.5m, 4.25f, null, "  ", "6")).Series[0].Values);
++        foreach (var strange in new object[] { true, double.NaN, float.PositiveInfinity, new DateTime(2026, 1, 1), Guid.NewGuid(), new byte[] { 1 }, TimeSpan.FromHours(1) })
++            Assert.Equal("1 of 2 values in V are not numbers.", Assert.Throws<ChartException>(() => From(Column(1, strange))).Message);
++        Assert.Contains("too large", Assert.Throws<ChartException>(() => From(Table(["G", "V"], ["a", double.MaxValue], ["a", double.MaxValue]), "sum")).Message);
++    }
++
++    // ---------------------------------------------------------------- groups
++
++    static DataTable Sales() => Table(["City", "Amount", "Cost"], ["Utrecht", 10, 1], ["Breda", 5, null], [" Utrecht ", 20, 3], [null, 7, null], ["Breda", null, null], ["", 1, 2]);
++
++    [Theory]
++    [InlineData("sum", "Amount", 0, "Utrecht=30 Breda=5 -=8")]
++    [InlineData("Average", "Amount", 0, "Utrecht=15 Breda=5 -=4")]
++    [InlineData("count", "", 0, "Utrecht=2 Breda=2 -=2")]
++    [InlineData("sum", "Amount,Cost", 0, "Utrecht=30/4 Breda=5/. -=8/2")] // nothing filled in is not 0
++    [InlineData("sum", "amount", 2, "Utrecht=30 -=8")]
++    [InlineData("none", "Amount", 0, "Utrecht=10 Breda=5 Utrecht=20 -=7 Breda=. -=1")]
++    [InlineData("none", "Amount", 2, "Utrecht=20 Utrecht=10")]
++    public void Calculates_per_group(string calculation, string values, int top, string expected) =>
++        Assert.Equal(expected, Show(ChartNumbers.FromRecords(Sales(), "city", calculation, values.Split(',', StringSplitOptions.RemoveEmptyEntries), top, scatter: false, out _)));
++
++    [Fact]
++    public void Reports_counts_only()
++    {
++        ChartNumbers.FromRecords(Sales(), "City", "sum", ["Amount"], 2, scatter: false, out var report);
++        Assert.Equal("The 2 largest of 3 groups from 6 rows. 1 rows have no Amount; those were not counted in.", report);
++        var points = ChartNumbers.FromRecords(Table(["X", "Y"], [2.5, 1], [null, 9], [1, 4]), "X", "none", ["Y"], 0, scatter: true, out report);
++        Assert.Equal([2.5, 1], points.X!);
++        Assert.Equal("2 points from 3 rows. 1 rows have no X and were skipped.", report);
++    }
++
++    [Fact]
++    public void Puts_numbers_and_dates_in_order() => In("nl-NL", () =>
++    {
++        string Labels(params object[] labels) => string.Join("|", From(Table(["G", "V"], [.. labels.Select(l => new[] { l, 1 })]), "count").Labels);
++        Assert.Equal("9|10|2024", Labels("2024", "9", "10"));
++        Assert.Equal("05-01-2026|01-02-2026", Labels(new DateTime(2026, 2, 1), new DateTime(2026, 1, 5)));
++        Assert.Equal("5-1-2026|1-2-2026", Labels("1-2-2026", "5-1-2026"));
++        Assert.Equal("11-12|1-5|6-10", Labels("11-12", "1-5", "6-10")); // ages, not dates
++        Assert.Equal("Q2|Q1", Labels("Q2", "Q1"));
++        Assert.Equal("10|2,5", string.Join("|", Labels(10.00m, 10m, 2.5m).Split('|').Reverse())); // one group for 10 and 10.00
++        Assert.Equal(2, Labels(new DateTime(2026, 1, 5, 14, 30, 0), new DateTime(2026, 1, 5, 14, 30, 45)).Split('|').Length);
++    });
++
++    [Fact]
++    public void Scatter_keeps_the_numbers_apart_from_how_they_are_written() => In("nl-NL", () =>
++    {
++        var numbers = From(Table(["G", "V"], ["10,5", 1], ["2,5", 3]), scatter: true);
++        Assert.Equal([10.5, 2.5], numbers.X!);
++        numbers.Check(ChartKind.Scatter);
++        Assert.Equal([2.5, 10.5], From(Table(["G", "V"], ["10,5", 1], ["2,5", 3]), "sum", scatter: true).X!);
++    });
++
++    [Fact]
++    public void Refuses_what_a_chart_cannot_show()
++    {
++        static ChartNumbers Many(int count) => ChartNumbers.FromTable("| | a |\n" + string.Concat(Enumerable.Range(1, count).Select(i => $"| {i} | {i} |\n")));
++        string Refusal(ChartNumbers numbers, ChartKind kind) => Assert.Throws<ChartException>(() => numbers.Check(kind)).Message;
++        Many(50).Check(ChartKind.Column);
++        Many(1000).Check(ChartKind.Scatter);
++        Many(51).Check(ChartKind.Column, limit: false);
++        Assert.StartsWith("51 groups are too many", Refusal(Many(51), ChartKind.Line));
++        Assert.StartsWith("1001 points are too many", Refusal(Many(1001), ChartKind.Scatter));
++        Assert.Contains("one series", Refusal(ChartNumbers.FromTable("| | a | b |\n| x | 1 | 2 |"), ChartKind.Pie));
++        Assert.Contains("negative", Refusal(ChartNumbers.FromTable("| | a |\n| x | -1 |"), ChartKind.Doughnut));
++        Assert.Contains("All values are 0", Refusal(ChartNumbers.FromTable("| | a |\n| x | 0 |"), ChartKind.Pie));
++        Assert.Contains("no values", Refusal(ChartNumbers.FromTable("| | a |\n| x | |"), ChartKind.Column));
++        Assert.Contains("needs numbers", Refusal(ChartNumbers.FromTable("| | a |\n| x | 1 |"), ChartKind.Scatter));
++    }
++
++    [Fact]
++    public void Refuses_a_question_that_does_not_fit_the_data()
++    {
++        Assert.Contains("no column \"Nope\"", Assert.Throws<ChartException>(() => From(Sales(), "sum", "Amount", group: "Nope")).Message);
++        Assert.Contains("no column \"Nope\"", Assert.Throws<ChartException>(() => From(Sales(), "sum", "Nope", group: "City")).Message);
++        Assert.Contains("sum, count, average or none", Assert.Throws<ChartException>(() => From(Sales(), "median", "Amount", group: "City")).Message);
++        Assert.Contains("Which column", Assert.Throws<ChartException>(() => ChartNumbers.FromRecords(Sales(), "City", "sum", [], 0, scatter: false, out _)).Message);
++    }
++}
+diff --git a/Woord.Tests/ChartToolsTests.cs b/Woord.Tests/ChartToolsTests.cs
+new file mode 100644
+index 0000000..444ff40
+--- /dev/null
++++ b/Woord.Tests/ChartToolsTests.cs
+@@ -0,0 +1,443 @@
++using System.Data;
++using System.IO.Compression;
++using System.Text;
++using DevExpress.Office.Services;
++using DevExpress.Spreadsheet;
++using DevExpress.XtraRichEdit;
++using DevExpress.XtraRichEdit.API.Native;
++using DevExpress.XtraSpreadsheet.Services;
++using Chart = DevExpress.Spreadsheet.Charts.ChartObject;
++using DocumentFormat = DevExpress.XtraRichEdit.DocumentFormat;
++using Shape = DevExpress.XtraRichEdit.API.Native.Shape;
++using ShapeType = DevExpress.XtraRichEdit.API.Native.ShapeType;
++
++namespace Woord.Tests;
++
++/// <summary>The charts of the chat, through the tools as the model calls them.</summary>
++public class ChartToolsTests
++{
++    const string Quarters = "| | 2025 | 2026 |\n|---|---|---|\n| Q1 | 10 | 14 |\n| Q2 | 12.5 | 11 |\n| Q3 | 9 | 17 |";
++
++    static ChartToolsTests() => OfficeCharts.Instance.ActivateWinFormsCharts();
++
++    static void With(string text, Func<RichEditControl, Func<string, object?, string>, Task> test, DataTable? records = null) => DocumentToolsTests.With(text, test, records);
++
++    static Shape[] Charts(IRichEditDocumentServer editor) => [.. editor.Document.Shapes.Where(s => s.Type == ShapeType.Chart).OrderBy(s => s.Range.Start.ToInt())];
++
++    static Chart Of(Shape shape) => (Chart)shape.ChartFormat.Chart;
++
++    /// <summary>What a chart shows: type, title, and per series its name, labels and values.</summary>
++    static string Show(Shape shape)
++    {
++        static string Cells(DevExpress.Spreadsheet.Charts.ChartData data) => string.Join(",", data.RangeValue.Select(c => c.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)));
++        return $"{Of(shape).ChartType} '{(Of(shape).Title.Visible ? Of(shape).Title.PlainText : "")}' " + string.Join(" ", Of(shape).Series.Select(s => $"{s.SeriesName.PlainText}[{Cells(s.Arguments)}:{Cells(s.Values)}]"));
++    }
++
++    static string Show(IRichEditDocumentServer editor) => string.Join(" + ", Charts(editor).Select(Show));
++
++    static string Read(Func<string, object?, string> call) => call("read_document", null).ReplaceLineEndings("|").TrimEnd('|');
++
++    /// <summary>One undo takes it back, one redo does it again, and closing would ask to save.</summary>
++    static void IsOneStep(RichEditControl editor, string before)
++    {
++        var after = Show(editor);
++        Assert.NotEqual(before, after);
++        Assert.True(editor.Modified);
++        editor.Undo();
++        Assert.Equal(before, Show(editor));
++        Assert.False(editor.CanUndo);
++        editor.Redo();
++        Assert.Equal(after, Show(editor));
++    }
++
++    static void Start(RichEditControl editor, Func<string, object?, string> call, string type = "column", string data = Quarters)
++    {
++        Assert.StartsWith("Inserted as chart", call("insert_chart", new { type, title = "Revenue", data, at_end = true }));
++        editor.ClearUndo();
++        editor.Modified = false;
++    }
++
++    const string Revenue = "ColumnClustered 'Revenue' 2025[Q1,Q2,Q3:10,12.5,9] 2026[Q1,Q2,Q3:14,11,17]";
++
++    [Fact]
++    public void Inserts_a_chart_from_a_table() => With("One.\r\nTwo.", async (editor, call) =>
++    {
++        Assert.StartsWith("Inserted as chart 1. Tell the user which numbers", call("insert_chart", new { type = "column", title = "Revenue", data = Quarters, after = "One" }));
++        Assert.Equal(Revenue, Show(editor));
++        Assert.Equal("1: One.|2: [chart 1: column, \"Revenue\"]|3: Two.", Read(call));
++        Assert.True(Of(Charts(editor)[0]).Legend.Visible);
++        Assert.Equal("Revenue", Charts(editor)[0].AltText);
++        IsOneStep(editor, "");
++
++        editor.LoadDocument(editor.SaveDocument(DocumentFormat.OpenXml), DocumentFormat.OpenXml);
++        Assert.Equal(Revenue, Show(editor));
++        Assert.Equal("1: One.|2: [chart 1: column, \"Revenue\"]|3: Two.", Read(call));
++    });
++
++    [Theory]
++    [InlineData("column")]
++    [InlineData("Bar")]
++    [InlineData("line")]
++    [InlineData("area")]
++    [InlineData("pie")]
++    [InlineData("doughnut")]
++    [InlineData("scatter")]
++    public void Every_type_can_be_made_saved_and_changed(string type) => With("", async (editor, call) =>
++    {
++        const string data = "| | a |\n|---|---|\n| 1.5 | 3 |\n| 4 | 5 |";
++        Start(editor, call, type, data);
++        editor.LoadDocument(editor.SaveDocument(DocumentFormat.OpenXml), DocumentFormat.OpenXml);
++        Assert.EndsWith("'Revenue' a[1.5,4:3,5]", Show(editor));
++        Assert.Equal($"1: [chart 1: {type.ToLowerInvariant()}, \"Revenue\"]", Read(call));
++        foreach (var other in new[] { "scatter", "line", "pie", "bar", "doughnut", "area", "column", type })
++        {
++            Assert.Equal("Changed chart 1.", call("change_chart", new { chart = 1, type = other }));
++            Assert.EndsWith("'Revenue' a[1.5,4:3,5]", Show(editor));
++            Assert.Equal($"1: [chart 1: {other.ToLowerInvariant()}, \"Revenue\"]", Read(call));
++        }
++        using var pdf = new MemoryStream();
++        editor.ExportToPdf(pdf);
++    });
++
++    [Fact]
++    public void A_scatter_gets_real_numbers_for_its_horizontal_axis() => With("", async (editor, call) =>
++    {
++        Start(editor, call, "column", "| | a |\n|---|---|\n| 2020 | 3 |\n| 2024 | 5 |");
++        call("change_chart", new { chart = 1, type = "scatter" });
++        Assert.All(Of(Charts(editor)[0]).Series[0].Arguments.RangeValue, c => Assert.True(c.Value.IsNumeric));
++        Assert.StartsWith("Error: A scatter chart needs numbers", call("change_chart", new { chart = 1, type = "scatter", data = Quarters }));
++    });
++
++    [Theory]
++    [InlineData("type", "line", "LineMarker 'Revenue' 2025[Q1,Q2,Q3:10,12.5,9] 2026[Q1,Q2,Q3:14,11,17]")]
++    [InlineData("title", "Turnover\nper quarter", "ColumnClustered 'Turnover per quarter' 2025[Q1,Q2,Q3:10,12.5,9] 2026[Q1,Q2,Q3:14,11,17]")]
++    [InlineData("leave_out", "q2", "ColumnClustered 'Revenue' 2025[Q1,Q3:10,9] 2026[Q1,Q3:14,17]")]
++    [InlineData("leave_out", "2025", "ColumnClustered 'Revenue' 2026[Q1,Q2,Q3:14,11,17]")]
++    [InlineData("leave_out", "Q1\n2026\nQ3", "ColumnClustered 'Revenue' 2025[Q2:12.5]")]
++    [InlineData("keep", "Q3\nQ1", "ColumnClustered 'Revenue' 2025[Q1,Q3:10,9] 2026[Q1,Q3:14,17]")]
++    [InlineData("keep", "2026", "ColumnClustered 'Revenue' 2026[Q1,Q2,Q3:14,11,17]")]
++    [InlineData("data", "| | a | b | c |\n|---|---|---|---|\n| x | 1 | | 3 |", "ColumnClustered 'Revenue' a[x:1] b[x:] c[x:3]")]
++    public void Changes_a_chart_in_one_step(string what, string value, string expected) => With("One.\r\n", async (editor, call) =>
++    {
++        Start(editor, call);
++        Of(Charts(editor)[0]).Series[^1].Fill.SetSolidFill(System.Drawing.Color.Red);
++        Assert.StartsWith("Changed chart 1.", call("change_chart", what switch
++        {
++            "type" => new { chart = 1, type = value },
++            "title" => new { chart = 1, title = value },
++            "leave_out" => new { chart = 1, leave_out = value },
++            "keep" => new { chart = 1, keep = value },
++            _ => (object)new { chart = 1, data = value }
++        }));
++        Assert.Equal(expected, Show(editor));
++        if (value is "2025" or "2026" or "line") Assert.Equal(System.Drawing.Color.Red.ToArgb(), Of(Charts(editor)[0]).Series[^1].Fill.SolidFill.Color.ToArgb());
++        IsOneStep(editor, Revenue);
++        editor.LoadDocument(editor.SaveDocument(DocumentFormat.OpenXml), DocumentFormat.OpenXml);
++        Assert.Equal(expected, Show(editor));
++    });
++
++    /// <summary>All text in the docx, also that of the Excel file inside.</summary>
++    static string Everything(byte[] docx)
++    {
++        var text = new StringBuilder();
++        void Add(Stream zipped)
++        {
++            using var zip = new ZipArchive(zipped);
++            foreach (var entry in zip.Entries)
++            {
++                using var content = new MemoryStream();
++                using (var from = entry.Open()) from.CopyTo(content);
++                content.Position = 0;
++                if (entry.Name.EndsWith(".xlsx")) Add(content);
++                else text.Append(Encoding.UTF8.GetString(content.ToArray()));
++            }
++        }
++        Add(new MemoryStream(docx));
++        return text.ToString();
++    }
++
++    [Fact]
++    public void What_is_left_out_is_not_in_the_file_either() => With("", async (editor, call) =>
++    {
++        Start(editor, call, data: "| | Public | Wages |\n|---|---|---|\n| Ann | 1 | 737373 |\n| Zebedee | 919191 | 2 |");
++        Assert.Contains("Zebedee", Everything(editor.SaveDocument(DocumentFormat.OpenXml)));
++        call("change_chart", new { chart = 1, leave_out = "Zebedee\nWages" });
++        Assert.Equal("ColumnClustered 'Revenue' Public[Ann:1]", Show(editor));
++        var file = Everything(editor.SaveDocument(DocumentFormat.OpenXml));
++        Assert.Contains("Ann", file);
++        foreach (var gone in new[] { "Zebedee", "Wages", "737373", "919191" }) Assert.DoesNotContain(gone, file);
++
++        call("change_chart", new { chart = 1, data = "| | New |\n|---|---|\n| Bob | 5 |" });
++        Assert.DoesNotContain("Ann", Everything(editor.SaveDocument(DocumentFormat.OpenXml)));
++    });
++
++    [Theory]
++    [InlineData("leave_out", "Q4", "There is no group or series \"Q4\" in this chart. Ask the user for the exact name.")]
++    [InlineData("leave_out", "Q1\nQ2\nQ3", "Nothing would be left in the chart.")]
++    [InlineData("keep", "2024", "There is no group or series \"2024\" in this chart. Ask the user for the exact name.")]
++    [InlineData("type", "pie", "A pie or doughnut shows one series. Choose one, or take another type.")]
++    [InlineData("type", "scatter", "A scatter chart needs numbers in the first column, for the horizontal axis.")]
++    [InlineData("type", "radar", "The type has to be column, bar, line, area, pie, doughnut or scatter.")]
++    [InlineData("title", "", "Nothing was asked to change.")]
++    public void Refuses_a_change_and_leaves_the_chart_alone(string what, string value, string reason) => With("", async (editor, call) =>
++    {
++        Start(editor, call);
++        Assert.Equal($"Error: {reason}", call("change_chart", what switch
++        {
++            "type" => new { chart = 1, type = value },
++            "title" => new { chart = 1, title = value },
++            "leave_out" => new { chart = 1, leave_out = value },
++            _ => (object)new { chart = 1, keep = value }
++        }));
++        Assert.Equal(Revenue, Show(editor));
++        Assert.False(editor.CanUndo);
++        Assert.Equal("Error: There is no chart 2; the last one is chart 1.", call("change_chart", new { chart = 2, type = "line" }));
++    });
++
++    [Fact]
++    public void Two_things_with_one_name() => With("", async (editor, call) =>
++    {
++        Start(editor, call, data: "| | North | South |\n|---|---|---|\n| North | 1 | 2 |\n| Other | 3 | 4 |\n| Other | 5 | 6 |");
++        Assert.StartsWith("Error: Both a group and a series are called \"North\"", call("change_chart", new { chart = 1, leave_out = "North" }));
++        call("change_chart", new { chart = 1, leave_out = "Other" }); // all of them
++        Assert.Equal("ColumnClustered 'Revenue' North[North:1] South[North:2]", Show(editor));
++    });
++
++    [Fact]
++    public void Charts_laid_out_by_someone_else() => With("", async (editor, call) =>
++    {
++        void Lay(Action<Worksheet, Chart> how)
++        {
++            editor.CreateNewDocument();
++            Start(editor, call);
++            var chart = Charts(editor)[0];
++            how((Worksheet)chart.ChartFormat.Worksheet, Of(chart));
++            editor.LoadDocument(editor.SaveDocument(DocumentFormat.OpenXml), DocumentFormat.OpenXml);
++        }
++        // The series below each other instead of beside each other, in an Excel table
++        Lay((sheet, chart) =>
++        {
++            sheet.Tables.Add(sheet["A1:C4"], true);
++            chart.SelectData(sheet["A1:C4"], DevExpress.Spreadsheet.Charts.ChartDataDirection.Row);
++        });
++        Assert.Equal("ColumnClustered 'Revenue' Q1[2025,2026:10,14] Q2[2025,2026:12.5,11] Q3[2025,2026:9,17]", Show(editor));
++        call("change_chart", new { chart = 1, leave_out = "2025\nQ2" });
++        Assert.Equal("ColumnClustered 'Revenue' Q1[2026:14] Q3[2026:17]", Show(editor));
++
++        // What would go wrong without a word
++        foreach (var how in new Action<Worksheet, Chart>[]
++        {
++            (sheet, _) => sheet["C4"].Formula = "=B4*2",
++            (sheet, _) => sheet["E9"].Formula = "=SUM(B2:B4)",
++            (sheet, chart) => chart.Series[1].Arguments = DevExpress.Spreadsheet.Charts.ChartData.FromRange(sheet["B2:B4"]),
++            (sheet, chart) => chart.Series[1].Values = DevExpress.Spreadsheet.Charts.ChartData.FromRange(sheet["C1:C3"]),
++            (sheet, chart) => chart.Title.SetReference(sheet["A2"])
++        })
++        {
++            Lay(how);
++            var before = Show(editor);
++            Assert.StartsWith("Error: The data of this chart is laid out in a way", call("change_chart", new { chart = 1, leave_out = "Q3" }));
++            Assert.Equal(before, Show(editor));
++            Assert.StartsWith("Changed", call("change_chart", new { chart = 1, data = "| | n |\n|---|---|\n| x | 1 |" }));
++            Assert.EndsWith("n[x:1]", Show(editor));
++        }
++    });
++
++    // ---------------------------------------------------------------- place
++
++    [Fact]
++    public void Goes_where_it_is_asked() => With("Head\r\nItem\r\n\r\nLast", async (editor, call) =>
++    {
++        var document = editor.Document;
++        call("replace_text", new { find = "Head", replacement = "# Head" });
++        call("replace_text", new { find = "Item", replacement = "- Item" });
++        document.Paragraphs[3].LineSpacingType = ParagraphLineSpacing.Exactly;
++        document.Paragraphs[3].LineSpacing = 40;
++        void Insert(object where, string expected)
++        {
++            editor.ClearUndo();
++            Assert.StartsWith("Inserted", call("insert_chart", where));
++            Assert.Equal(expected, Read(call));
++            var paragraph = document.Paragraphs.Get(Charts(editor)[0].Range.Start);
++            Assert.Equal((ParagraphLineSpacing.Single, 0, false), (paragraph.LineSpacingType, paragraph.OutlineLevel, paragraph.IsInList));
++            editor.Undo();
++            Assert.Equal("1: # Head|2: - Item|4: Last", Read(call));
++        }
++        const string chart = "[chart 1: line, \"T\"]";
++        var (type, title, data) = ("line", "T", Quarters);
++        Insert(new { type, title, data, after = "Head" }, $"1: # Head|2: {chart}|3: - Item|5: Last");
++        Insert(new { type, title, data, after = "Item" }, $"1: # Head|2: - Item|3: {chart}|5: Last");
++        Insert(new { type, title, data, at_end = true }, $"1: # Head|2: - Item|4: Last|5: {chart}");
++        document.CaretPosition = document.CreatePosition(2); // halfway a word: that stays whole
++        Insert(new { type, title, data }, $"1: # Head|2: {chart}|3: - Item|5: Last");
++        document.CaretPosition = document.Paragraphs[2].Range.Start; // the empty one
++        Insert(new { type, title, data }, $"1: # Head|2: - Item|3: {chart}|4: Last");
++        Assert.Equal("Error: the text to insert after is not in the document.", call("insert_chart", new { type, title, data, after = "Nowhere" }));
++
++        var header = document.Sections[0].BeginUpdateHeader();
++        header.AppendText("x");
++        document.Sections[0].EndUpdateHeader(header);
++        Assert.Equal("1: # Head|2: - Item|4: Last", Read(call));
++    });
++
++    [Fact]
++    public void Fits_the_text() => With("One.", async (editor, call) =>
++    {
++        var section = editor.Document.Sections[0];
++        section.Page.Width = section.Margins.Left + section.Margins.Right + 900;
++        Start(editor, call);
++        var size = Charts(editor)[0].Size;
++        Assert.Equal((900, 525), ((int)Math.Round(size.Width), (int)Math.Round(size.Height)));
++        var columns = section.Columns.CreateUniformColumns(section.Page, 100, 2);
++        foreach (var column in columns) column.Width = 400;
++        section.Columns.SetColumns(columns);
++        Start(editor, call);
++        Assert.Equal(400, (int)Math.Round(Charts(editor)[1].Size.Width));
++    });
++
++    [Fact]
++    public void In_a_table_and_next_to_a_field() => With("", async (editor, call) =>
++    {
++        call("insert_text", new { text = "| a | b |\n|---|---|\n| c | d |\n\nEnd {{Name}} here" });
++        Assert.StartsWith("Inserted", call("insert_chart", new { type = "line", title = "In a cell", data = Quarters, after = "c" }));
++        Assert.StartsWith("Inserted", call("insert_chart", new { type = "line", title = "At the end", data = Quarters, at_end = true }));
++        // One in the line itself, right in front of the field
++        var field = editor.Document.Fields[0];
++        var inline = editor.Document.Shapes.InsertChart(field.Range.Start, DevExpress.XtraRichEdit.API.Native.ChartType.Line);
++        inline.TextWrapping = TextWrappingType.InLineWithText;
++        var before = editor.Document.Text;
++        var paragraphs = editor.Document.Paragraphs.Count;
++        for (var chart = 1; chart <= 3; chart++) Assert.StartsWith("Changed", call("change_chart", new { chart, type = "bar", title = $"Chart {chart}", data = Quarters }));
++        Assert.Equal(before, editor.Document.Text);
++        Assert.Equal((paragraphs, 1, 1), (editor.Document.Paragraphs.Count, editor.Document.Fields.Count, editor.Document.Tables.Count));
++        Assert.Equal(["Chart 1", "Chart 2", "Chart 3"], Charts(editor).Select(c => Of(c).Title.PlainText));
++        Assert.NotNull(editor.Document.Tables.GetTableCell(Charts(editor)[0].Range.Start));
++    });
++
++    [Fact]
++    public void A_floating_chart_stays_where_it_is() => With("One two three.\r\nNext", async (editor, call) =>
++    {
++        var shape = editor.Document.Shapes.InsertChart(editor.Document.CreatePosition(4), DevExpress.XtraRichEdit.API.Native.ChartType.ColumnClustered);
++        (shape.TextWrapping, shape.Offset) = (TextWrappingType.Square, new PointF(300, 200));
++        call("change_chart", new { chart = 1, type = "bar", title = "Moved?", data = Quarters });
++        shape = Assert.Single(Charts(editor));
++        Assert.Equal((4, TextWrappingType.Square, new PointF(300, 200)), (shape.Range.Start.ToInt(), shape.TextWrapping, shape.Offset));
++        editor.Document.Selection = shape.Range;
++        Assert.Equal("[chart 1: bar, \"Moved?\"]", call("read_selection", null));
++    });
++
++    // ---------------------------------------------------------------- which chart
++
++    [Fact]
++    public void Counts_the_charts_that_are_there() => With("One.\r\nTwo.", async (editor, call) =>
++    {
++        foreach (var (title, after) in new[] { ("B", "Two"), ("A", "One") }) call("insert_chart", new { type = "line", title, data = Quarters, after });
++        Assert.Equal("1: One.|2: [chart 1: line, \"A\"]|3: Two.|4: [chart 2: line, \"B\"]", Read(call));
++        editor.Document.TrackChanges.Enabled = true;
++        var first = Charts(editor)[0];
++        var comment = editor.Document.Comments.Create(Charts(editor)[1].Range, "Me");
++        call("change_chart", new { chart = 2, title = "B2" });
++        Assert.Equal(3, Charts(editor).Length); // the old one is crossed out
++        Assert.Single(editor.Document.Comments);
++        Assert.Equal("1: One.|2: [chart 1: line, \"A\"]|3: Two.|4: [chart 2: line, \"B2\"]", Read(call));
++        editor.Document.Delete(first.Range);
++        Assert.Equal("1: One.|3: Two.|4: [chart 1: line, \"B2\"]", Read(call));
++        call("change_chart", new { chart = 1, type = "bar" });
++        editor.Document.Revisions.AcceptAll();
++        Assert.StartsWith("BarClustered 'B2'", Show(editor));
++        Assert.Single(Charts(editor));
++    });
++
++    [Fact]
++    public void A_comment_on_the_chart_stays() => With("One.", async (editor, call) =>
++    {
++        Start(editor, call);
++        editor.Document.Comments.Create(Charts(editor)[0].Range, "Me");
++        call("change_chart", new { chart = 1, type = "line" });
++        Assert.Equal("Me", Assert.Single(editor.Document.Comments).Author);
++    });
++
++    [Fact]
++    public void Leaves_a_read_only_document_alone() => With("One.", async (editor, call) =>
++    {
++        Start(editor, call);
++        editor.ReadOnly = true;
++        Assert.Equal("Error: the document cannot be changed right now.", call("change_chart", new { chart = 1, type = "line" }));
++        Assert.Equal("Error: the document cannot be changed right now.", call("insert_chart", new { type = "line", title = "x", data = Quarters }));
++        Assert.Equal(Revenue, Show(editor));
++    });
++
++    [Fact]
++    public void A_title_is_text_and_not_markup() => With("", async (editor, call) =>
++    {
++        call("insert_chart", new { type = "line", title = "a <b>b</b> x<5 & y>3 <image=\\\\server\\share>", data = Quarters });
++        Assert.Equal("a < b>b< /b> x<5 & y>3 < image=\\\\server\\share>", Of(Charts(editor)[0]).Title.PlainText);
++        using var pdf = new MemoryStream();
++        editor.ExportToPdf(pdf);
++        using var read = new RichEditDocumentServer();
++        read.LoadDocument(Pdf.PdfToDocumentConverter.Convert(pdf).Docx, DocumentFormat.OpenXml);
++        Assert.Contains("< b>b< /b>", read.Text);
++    });
++
++    // ---------------------------------------------------------------- the CSV or database
++
++    static DataTable Salaries()
++    {
++        var table = new DataTable();
++        foreach (var name in new[] { "Person", "Town", "Salary", "Remark" }) table.Columns.Add(name, typeof(object));
++        table.Rows.Add("Aldegonde", "Xanten", 7001, "<image=x>");
++        table.Rows.Add("Bartholomew", "Yerseke", 7002, "strictly private");
++        table.Rows.Add("Cunegonde", "Xanten", 7003, "=SUM(A1)");
++        table.Rows.Add("Desiderius", null, 7004, null);
++        return table;
++    }
++
++    /// <summary>The rows stay on this computer: nothing that a tool answers, now or when it reads the chart back, holds a value.</summary>
++    [Fact]
++    public void No_answer_holds_a_value_of_the_data() => With("Report", async (editor, call) =>
++    {
++        var answers = new List<string>();
++        string Ask(string tool, object? arguments)
++        {
++            var answer = call(tool, arguments);
++            answers.Add(answer);
++            return answer;
++        }
++        var (type, title) = ("column", "Salaries");
++        Assert.Equal("Inserted as chart 1: 3 groups from 4 rows.", Ask("insert_data_chart", new { type, title, group_by = "Town", calculation = "sum", values = "Salary", at_end = true }));
++        Assert.Equal("ColumnClustered 'Salaries' Salary[Xanten,Yerseke,-:14004,7002,7004]", Show(editor));
++        Assert.Equal("Changed chart 1: The 2 largest of 4 points from 4 rows.", Ask("insert_data_chart", new { type = "pie", title = "Top", group_by = "Person", calculation = "none", values = "Salary", top = 2, instead_of = 1 }));
++        Assert.Equal("Pie 'Top' Salary[Desiderius,Cunegonde:7004,7003]", Show(editor));
++        Assert.Equal("Inserted as chart 1: 4 groups from 4 rows.", Ask("insert_data_chart", new { type, title, group_by = "Remark", calculation = "count", after = "Report" }));
++        Assert.Contains("<image=x>,strictly private,=SUM(A1),-", Show(editor));
++
++        Assert.Equal("Error: 3 of 3 values in Remark are not numbers.", Ask("insert_data_chart", new { type, title, group_by = "Town", calculation = "sum", values = "Remark" }));
++        Assert.StartsWith("Error: 3 of 3", Ask("insert_data_chart", new { type = "scatter", title, group_by = "Town", calculation = "none", values = "Salary" })[..("Error: 3 of 3".Length)]);
++        Assert.StartsWith("Error: There is no column", Ask("insert_data_chart", new { type, title, group_by = "Nope", calculation = "sum", values = "Salary" }));
++        Assert.StartsWith("Error: There is no group", Ask("change_chart", new { chart = 1, leave_out = "Nobody" }));
++        Assert.StartsWith("Error: A scatter", Ask("change_chart", new { chart = 1, type = "scatter" }));
++        Assert.Equal("Changed chart 2.", Ask("change_chart", new { chart = 2, type = "bar" }));
++
++        // A title that shows a cell of the data, as Word allows
++        var shape = Charts(editor)[1];
++        Of(shape).Title.SetReference(((Worksheet)shape.ChartFormat.Worksheet)["A2"]);
++        Assert.Contains("[chart 2: bar, no title]", Ask("read_document", null));
++        editor.SelectAll();
++        Assert.Contains("[chart 2: bar, no title]", Ask("read_selection", null));
++        Ask("list_merge_fields", null);
++
++        foreach (var value in Salaries().Rows.Cast<DataRow>().SelectMany(r => r.ItemArray).Where(v => v is not DBNull).Append(14004))
++            Assert.All(answers, a => Assert.DoesNotContain(value!.ToString()!, a));
++    }, Salaries());
++
++    [Fact]
++    public void Without_data_or_with_too_much() => With("", async (editor, call) =>
++    {
++        var many = new DataTable();
++        many.Columns.Add("Id");
++        for (var i = 0; i < 87; i++) many.Rows.Add($"id{i}");
++        await Task.CompletedTask;
++        With("", async (_, ask) => Assert.StartsWith("Error: 87 groups are too many for a chart; 50 is the most.", ask("insert_data_chart", new { type = "bar", title = "x", group_by = "Id", calculation = "count" })), many);
++        With("", async (_, ask) => Assert.StartsWith("Inserted as chart 1: The 10 largest of 87 groups", ask("insert_data_chart", new { type = "bar", title = "x", group_by = "Id", calculation = "count", top = 10 })), many);
++    });
++}
+diff --git a/Woord.Tests/DocumentToolsTests.cs b/Woord.Tests/DocumentToolsTests.cs
+index 3a9a038..2646569 100644
+--- a/Woord.Tests/DocumentToolsTests.cs
++++ b/Woord.Tests/DocumentToolsTests.cs
+@@ -1,3 +1,4 @@
++using System.Data;
+ using System.Windows.Forms;
+ using DevExpress.XtraRichEdit;
+ using DevExpress.XtraRichEdit.Export;
+@@ -8,10 +9,16 @@ namespace Woord.Tests;
+ 
+ public class DocumentToolsTests
+ {
+-    static readonly string[] Fields = ["Name", "Last name"];
++    static DataTable Records()
++    {
++        var table = new DataTable();
++        table.Columns.Add("Name");
++        table.Columns.Add("Last name");
++        return table;
++    }
+ 
+     /// <summary>Runs on a UI thread with a message loop, and calls the tools from a worker thread, as the chat does.</summary>
+-    static void With(string text, Func<RichEditControl, Func<string, object?, string>, Task> test)
++    internal static void With(string text, Func<RichEditControl, Func<string, object?, string>, Task> test, DataTable? records = null)
+     {
+         Exception? failure = null;
+         var thread = new Thread(() =>
+@@ -25,7 +32,7 @@ public class DocumentToolsTests
+                 {
+                     editor.Document.Text = text;
+                     editor.ClearUndo();
+-                    var tools = new DocumentTools(editor, () => Fields).Functions().ToDictionary(f => f.Name);
++                    var tools = new DocumentTools(editor, () => records ?? Records()).Functions().ToDictionary(f => f.Name);
+                     await test(editor, (name, arguments) =>
+                     {
+                         var call = Task.Run(async () => (await tools[name].InvokeAsync(new AIFunctionArguments(
+@@ -333,7 +340,7 @@ public class DocumentToolsTests
+ 
+     [Fact]
+     public void Every_parameter_has_one_type() => With("", async (editor, call) =>
+-        Assert.DoesNotContain("null", string.Concat(new DocumentTools(editor, () => Fields).Functions().Select(f => f.JsonSchema.GetProperty("properties").ToString().Replace("\"default\": null", "")))));
++        Assert.DoesNotContain("null", string.Concat(new DocumentTools(editor, Records).Functions().Select(f => f.JsonSchema.GetProperty("properties").ToString().Replace("\"default\": null", "")))));
+ 
+     [Fact]
+     public void Leaves_a_read_only_document_alone() => With("One.", async (editor, call) =>
+diff --git a/Woord/Ai/ChartNumbers.cs b/Woord/Ai/ChartNumbers.cs
+new file mode 100644
+index 0000000..ee12cb4
+--- /dev/null
++++ b/Woord/Ai/ChartNumbers.cs
+@@ -0,0 +1,201 @@
++using System.Data;
++using System.Globalization;
++using System.Text.RegularExpressions;
++
++namespace Woord.Ai;
++
++public enum ChartKind { Column, Bar, Line, Area, Pie, Doughnut, Scatter }
++
++/// <summary>Why there is no chart. The message goes to the model, so it never quotes a value from the CSV or database.</summary>
++public sealed class ChartException(string message) : Exception(message);
++
++public sealed record ChartSeries(string Name, double?[] Values);
++
++/// <summary>The numbers of a chart: a label for every group, and per series a value for every group.</summary>
++public sealed partial record ChartNumbers(string[] Labels, ChartSeries[] Series)
++{
++    public const int MaxGroups = 50, MaxPoints = 1000;
++
++    /// <summary>For a scatter: the labels as numbers.</summary>
++    public double[]? X { get; init; }
++
++    // ---------------------------------------------------------------- from the model
++
++    /// <summary>A Markdown table: the names of the series on top, the labels in the first column.</summary>
++    public static ChartNumbers FromTable(string table)
++    {
++        var rows = table.ReplaceLineEndings("\n").Split('\n').Where(l => !string.IsNullOrWhiteSpace(l)).Select(Cells).Where(r => !r.All(c => Ruler().IsMatch(c))).ToList();
++        if (rows.Count < 2 || rows[0].Length < 2) throw new ChartException("The data has to be a Markdown table: the names of the series in the first row, the labels in the first column.");
++        var (head, body) = (rows[0], rows[1..]);
++        var wrong = body.FindIndex(r => r.Length != head.Length);
++        if (wrong >= 0) throw new ChartException($"Row {wrong + 1} of the data has {body[wrong].Length} cells and the first row has {head.Length}.");
++        double? Number(string cell) => cell.Length == 0 ? null
++            : Plain.Read(cell) ?? throw new ChartException($"\"{cell}\" is not a number. Write numbers with a decimal point, without a thousands separator or unit, and leave a cell empty when there is no value.");
++        return new([.. body.Select(r => r[0])], [.. Enumerable.Range(1, head.Length - 1).Select(c => new ChartSeries(head[c], [.. body.Select(r => Number(r[c]))]))])
++        {
++            X = AllOrNone(body.Select(r => Plain.Read(r[0])))
++        };
++    }
++
++    public static double[]? AllOrNone(IEnumerable<double?> numbers)
++    {
++        var all = numbers.ToList();
++        return all.All(n => n != null) ? [.. all.Select(n => n!.Value)] : null;
++    }
++
++    static string[] Cells(string line)
++    {
++        line = line.Trim();
++        if (line.StartsWith('|')) line = line[1..];
++        if (line.EndsWith('|') && !line.EndsWith("\\|")) line = line[..^1];
++        return [.. Pipe().Split(line).Select(c => c.Trim().Replace("\\|", "|"))];
++    }
++
++    // ---------------------------------------------------------------- from the CSV or database
++
++    /// <summary>Calculates the numbers from the rows. <paramref name="report"/> tells how many there were, never which.</summary>
++    public static ChartNumbers FromRecords(DataTable records, string groupBy, string calculation, string[] values, int top, bool scatter, out string report)
++    {
++        calculation = calculation.Trim().ToLowerInvariant();
++        if (calculation is not ("sum" or "count" or "average" or "none")) throw new ChartException("The calculation has to be sum, count, average or none.");
++        if (top < 0) throw new ChartException("top cannot be negative.");
++        DataColumn Column(string name) => records.Columns[name.Trim()] ?? throw new ChartException($"There is no column \"{name}\" in the data. list_merge_fields gives the names.");
++        var group = Column(groupBy);
++        var columns = calculation == "count" ? [] : values.Select(Column).ToArray();
++        if (calculation != "count" && columns.Length == 0) throw new ChartException($"Which column has the values? Only count works without one.");
++
++        var notes = new List<string>();
++        var numbers = columns.Select(c => Numbers(records, c, notes)).ToArray();
++        var x = scatter ? Numbers(records, group, notes) : null;
++        var rows = Enumerable.Range(0, records.Rows.Count).Where(r => x == null || x[r] != null).ToList();
++        var skipped = records.Rows.Count - rows.Count;
++        var labels = LabelsOf(records, group);
++
++        // Every point: the rows it is made of.
++        var points = calculation == "none" ? rows.Select(r => new List<int> { r }).ToList()
++            : scatter ? [.. rows.GroupBy(r => x![r]!.Value).Select(g => g.ToList())]
++            : [.. rows.GroupBy(r => labels[r].Text, StringComparer.Ordinal).Select(g => g.ToList())];
++        double? Value(List<int> point, double?[]? of)
++        {
++            if (of == null) return point.Count;
++            var filled = point.Select(r => of[r]).OfType<double>().ToList();
++            if (filled.Count == 0) return null;
++            var result = calculation == "average" ? filled.Average() : filled.Sum();
++            return double.IsFinite(result) ? result : throw new ChartException("The numbers are too large to calculate with.");
++        }
++        List<double?[]?> sources = calculation == "count" ? [null] : [.. numbers];
++        var all = points.Count;
++        if (top > 0) points = [.. points.OrderByDescending(p => Value(p, sources[0]) ?? double.NegativeInfinity).Take(top)];
++        else if (calculation != "none")
++        {
++            if (x != null) points = [.. points.OrderBy(p => x[p[0]])];
++            else if (points.All(p => labels[p[0]].Sort is double)) points = [.. points.OrderBy(p => (double)labels[p[0]].Sort!)];
++            else if (points.All(p => labels[p[0]].Sort is DateTime)) points = [.. points.OrderBy(p => (DateTime)labels[p[0]].Sort!)];
++        }
++
++        var what = calculation == "none" || scatter ? "points" : "groups";
++        report = $"{(points.Count < all ? $"The {points.Count} largest of {all}" : points.Count)} {what} from {records.Rows.Count} rows.";
++        if (skipped > 0) report += $" {skipped} rows have no {group.ColumnName} and were skipped.";
++        for (var c = 0; c < columns.Length; c++)
++            if (rows.Count(r => numbers[c][r] == null) is > 0 and var empty) report += $" {empty} rows have no {columns[c].ColumnName}; those were not counted in.";
++        report = string.Join(" ", [report, .. notes]);
++
++        return new([.. points.Select(p => labels[p[0]].Text)],
++            [.. sources.Select((s, i) => new ChartSeries(s == null ? "Count" : columns[i].ColumnName, [.. points.Select(p => Value(p, s))]))])
++        { X = x == null ? null : [.. points.Select(p => x[p[0]]!.Value)] };
++    }
++
++    /// <summary>
++    /// The whole column as numbers, read one way: as Windows is set, or else with a decimal point, or else with a decimal comma. Null where nothing is
++    /// filled in. A note goes along when another way would give other numbers, as with 1.234.
++    /// </summary>
++    static double?[] Numbers(DataTable records, DataColumn column, List<string> notes)
++    {
++        var cells = records.Rows.Cast<DataRow>().Select(r => r[column]).ToList();
++        var format = CultureInfo.CurrentCulture.NumberFormat;
++        var windows = new Reader(format.NumberDecimalSeparator, format.NumberGroupSeparator);
++        var (point, comma) = (new Reader(".", ","), new Reader(",", "."));
++        double?[]? found = null;
++        var fewest = int.MaxValue;
++        foreach (var reader in new[] { windows, point, comma })
++        {
++            var numbers = cells.Select(reader.Read).ToArray();
++            var wrong = numbers.Where((n, i) => n == null && !IsEmpty(cells[i])).Count();
++            if (wrong == 0) { found = numbers; break; }
++            fewest = Math.Min(fewest, wrong);
++        }
++        if (found == null) throw new ChartException($"{fewest} of {cells.Count(c => !IsEmpty(c))} values in {column.ColumnName} are not numbers.");
++        if (new[] { point, comma }.Any(other => cells.All(c => IsEmpty(c) || other.Read(c) != null) && !cells.Select(other.Read).SequenceEqual(found)))
++            notes.Add($"The numbers in {column.ColumnName} can be read in two ways, because it is not certain whether the point or the comma separates thousands. Tell the user to check whether they are right.");
++        return found;
++    }
++
++    static bool IsEmpty(object cell) => cell is DBNull || cell is string text && string.IsNullOrWhiteSpace(text);
++
++    static readonly Reader Plain = new(".", null);
++
++    /// <summary>Stricter than .NET, which reads 10.5 as 105 where the point separates thousands.</summary>
++    sealed class Reader(string point, string? comma)
++    {
++        readonly Regex shape = new($@"^[+-]?(?:(?:{(string.IsNullOrEmpty(comma) ? "" : $"[1-9][0-9]{{0,2}}(?:{Regex.Escape(comma)}[0-9]{{3}})+|")}[0-9]+)(?:{Regex.Escape(point)}[0-9]+)?|{Regex.Escape(point)}[0-9]+)$");
++
++        public double? Read(object cell)
++        {
++            double number;
++            if (cell is string text)
++            {
++                text = text.Trim();
++                if (!shape.IsMatch(text)) return null;
++                if (!string.IsNullOrEmpty(comma)) text = text.Replace(comma, "");
++                number = double.Parse(text.Replace(point, "."), NumberStyles.Float, CultureInfo.InvariantCulture);
++            }
++            else if (Type.GetTypeCode(cell.GetType()) is >= TypeCode.SByte and <= TypeCode.Decimal) number = Convert.ToDouble(cell, CultureInfo.InvariantCulture);
++            else return null; // also true and false
++            return double.IsFinite(number) ? number : null;
++        }
++    }
++
++    /// <summary>For labels that were written as text, such as a year.</summary>
++    public static double? ReadLabel(string text) => new Reader(CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator, null).Read(text) ?? Plain.Read(text);
++
++    /// <summary>What to print for every row, and what to sort it by when it is a number or a date.</summary>
++    static (string Text, object? Sort)[] LabelsOf(DataTable records, DataColumn column)
++    {
++        var cells = records.Rows.Cast<DataRow>().Select(r => r[column]).ToList();
++        var culture = CultureInfo.CurrentCulture;
++        var reader = new Reader(culture.NumberFormat.NumberDecimalSeparator, culture.NumberFormat.NumberGroupSeparator);
++        var dates = cells.OfType<DateTime>().ToList();
++        var format = dates.All(d => d.TimeOfDay == default) ? "d" : dates.All(d => d.Second == 0) ? "g" : "G";
++        return [.. cells.Select(cell => cell switch
++        {
++            _ when IsEmpty(cell) => ("-", null),
++            DateTime date => (date.ToString(format, culture), date),
++            // Only with a full year, or age groups such as 1-5 and 6-10 would be dates as well.
++            string text => (text.Trim(), reader.Read(text) is { } number ? number : Year().IsMatch(text) && DateTime.TryParse(text, culture, out var date) ? date : (object?)null),
++            decimal number => (number.ToString("G29", culture), (double)number), // 10 and 10.00 are one group
++            _ => (Convert.ToString(cell, culture) ?? "-", reader.Read(cell))
++        })];
++    }
++
++    // ---------------------------------------------------------------- what a chart can show
++
++    public void Check(ChartKind? kind, bool limit = true)
++    {
++        if (Series.Length == 0 || Labels.Length == 0 || Series.All(s => s.Values.All(v => v == null))) throw new ChartException("There are no values to show.");
++        if (kind == ChartKind.Scatter)
++        {
++            if (X == null) throw new ChartException("A scatter chart needs numbers in the first column, for the horizontal axis.");
++            if (limit && Labels.Length > MaxPoints) throw new ChartException($"{Labels.Length} points are too many for a chart; {MaxPoints} is the most.");
++            return;
++        }
++        if (limit && Labels.Length > MaxGroups) throw new ChartException($"{Labels.Length} groups are too many for a chart; {MaxGroups} is the most. Group by something else, or show only the largest, such as a top 10.");
++        if (kind is not (ChartKind.Pie or ChartKind.Doughnut)) return;
++        if (Series.Length > 1) throw new ChartException("A pie or doughnut shows one series. Choose one, or take another type.");
++        if (Series[0].Values.Any(v => v < 0)) throw new ChartException("A pie or doughnut cannot show negative values. Take another type.");
++        if (Series[0].Values.All(v => v is null or 0)) throw new ChartException("All values are 0, so a pie or doughnut would be empty.");
++    }
++
++    [GeneratedRegex(@"(?<!\\)\|")] private static partial Regex Pipe();
++    [GeneratedRegex(@"\b[0-9]{4}\b")] private static partial Regex Year();
++    [GeneratedRegex(@"^:?-+:?$")] private static partial Regex Ruler();
++}
+diff --git a/Woord/Ai/DocumentTools.Charts.cs b/Woord/Ai/DocumentTools.Charts.cs
+new file mode 100644
+index 0000000..724a701
+--- /dev/null
++++ b/Woord/Ai/DocumentTools.Charts.cs
+@@ -0,0 +1,188 @@
++using System.ComponentModel;
++using DevExpress.XtraRichEdit;
++using DevExpress.XtraRichEdit.API.Native;
++using Shape = DevExpress.XtraRichEdit.API.Native.Shape;
++
++namespace Woord.Ai;
++
++/// <summary>The charts. What these tools answer never holds a value of the CSV or database: it goes to the provider of the model.</summary>
++public sealed partial class DocumentTools
++{
++    const string TypeHelp = "column, bar, line, area, pie, doughnut or scatter. An area in front hides what is behind it, so for several series rather a line.";
++    const string AfterHelp = "Exact text from the paragraph to put the chart after. Leave out for the place of the cursor.";
++    const string TableHelp = "A Markdown table: the names of the series in the first row, the labels in the first column. Numbers with a decimal point, without thousands separator or unit; an empty cell is no value.";
++
++    /// <summary>The charts of the text itself in the order of their place, without those that tracked changes have removed.</summary>
++    List<Shape> Charts()
++    {
++        var deleted = Deleted(editor.Document);
++        return [.. editor.Document.Shapes.Where(s => s.Type == ShapeType.Chart).Select(s => (Shape: s, At: s.Range.Start.ToInt()))
++            .Where(s => !deleted.Any(d => d.Start.ToInt() <= s.At && d.End.ToInt() > s.At)).OrderBy(s => s.At).Select(s => s.Shape)];
++    }
++
++    /// <summary>How the charts in a range show in what the model reads.</summary>
++    static string Marks(List<Shape> charts, DocumentRange range)
++    {
++        static string Describe(Shape chart)
++        {
++            try { return WordChart.Describe(chart); }
++            catch (Exception) { return "unreadable"; } // the message could quote the data
++        }
++        var (start, end) = (range.Start.ToInt(), range.End.ToInt());
++        return string.Join(" ", charts.Select((c, i) => (Chart: c, Number: i + 1, At: c.Range.Start.ToInt())).Where(c => c.At >= start && c.At < end).Select(c => $"[chart {c.Number}: {Describe(c.Chart)}]"));
++    }
++
++    string InsertChart(
++        [Description(TypeHelp)] string type,
++        [Description("Title above the chart, in the language of the document")] string title,
++        [Description(TableHelp)] string data,
++        [Description(AfterHelp)] string after = "",
++        [Description("Put it at the end of the document")] bool at_end = false) => Chart(() =>
++        $"Inserted as chart {Insert(Kind(type), title, ChartNumbers.FromTable(data), after, at_end)}. Tell the user which numbers you used, so that they can check them.");
++
++    string InsertDataChart(
++        [Description(TypeHelp)] string type,
++        [Description("Title above the chart, in the language of the document")] string title,
++        [Description("Column whose values become the groups. For a scatter: the column for the horizontal axis.")] string group_by,
++        [Description("What to calculate per group: sum, count (of rows), average, or none to show every row by itself")] string calculation,
++        [Description("The columns with the numbers, one per line. Each becomes a series. Empty for count.")] string values = "",
++        [Description("Show only this many groups, the largest first. 0 for all.")] int top = 0,
++        [Description(AfterHelp)] string after = "",
++        [Description("Put it at the end of the document")] bool at_end = false,
++        [Description("Number of an existing chart that gets these numbers and stays where it is. 0 for a new chart.")] int instead_of = 0) => Chart(() =>
++    {
++        var table = records() ?? throw new ChartException("No data has been chosen. The user can do that on the Mail Merge page, under Select Data.");
++        var kind = Kind(type);
++        var numbers = ChartNumbers.FromRecords(table, group_by, calculation, Lines(values), top, kind == ChartKind.Scatter, out var report);
++        if (instead_of == 0) return $"Inserted as chart {Insert(kind, title, numbers, after, at_end)}: {report}";
++        numbers.Check(kind);
++        Edit(instead_of, shape =>
++        {
++            WordChart.ChangeKind(shape, kind);
++            WordChart.Fill(shape, numbers);
++            WordChart.SetTitle(shape, title);
++        });
++        return $"Changed chart {instead_of}: {report}";
++    });
++
++    string ChangeChart(
++        [Description("Number of the chart, as read_document and read_selection show it")] int chart,
++        [Description("New type, or empty to keep it: " + TypeHelp)] string type = "",
++        [Description("New title, or empty to keep it")] string title = "",
++        [Description("Names of groups or series to take out, one per line")] string leave_out = "",
++        [Description("Names of groups or series to keep, one per line; the others go")] string keep = "",
++        [Description("All new numbers, or empty to keep them. " + TableHelp)] string data = "") => Chart(() =>
++    {
++        var (kind, numbers) = (type.Length == 0 ? (ChartKind?)null : Kind(type), string.IsNullOrWhiteSpace(data) ? null : ChartNumbers.FromTable(data));
++        var (gone, kept) = (Lines(leave_out), Lines(keep));
++        if (kind == null && numbers == null && gone.Length + kept.Length == 0 && string.IsNullOrWhiteSpace(title)) throw new ChartException("Nothing was asked to change.");
++        Edit(chart, shape =>
++        {
++            if (kind is { } other) WordChart.ChangeKind(shape, other);
++            if (numbers != null) WordChart.Fill(shape, numbers);
++            if (gone.Length + kept.Length > 0) WordChart.LeaveOut(shape, gone, kept);
++            if (kind == ChartKind.Scatter && numbers == null) WordChart.MakeLabelsNumbers(shape);
++            // Only what a chart of this type cannot show: how many groups there are was the choice of whoever made it.
++            if (kind is ChartKind.Pie or ChartKind.Doughnut or ChartKind.Scatter || gone.Length + kept.Length > 0) WordChart.Read(shape).Check(WordChart.KindOf(shape), limit: false);
++            if (!string.IsNullOrWhiteSpace(title)) WordChart.SetTitle(shape, title);
++        });
++        return $"Changed chart {chart}." + (numbers == null ? "" : " Tell the user which numbers you used, so that they can check them.");
++    });
++
++    static string[] Lines(string text) => text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
++
++    static ChartKind Kind(string type) => Enum.GetValues<ChartKind>().Cast<ChartKind?>().FirstOrDefault(k => k.ToString()!.Equals(type.Trim(), StringComparison.OrdinalIgnoreCase))
++        ?? throw new ChartException("The type has to be column, bar, line, area, pie, doughnut or scatter.");
++
++    /// <summary>The chat passes the message of an exception on to the model, and that of DevExpress or .NET may quote a value.</summary>
++    string Chart(Func<string> action)
++    {
++        if (editor.ReadOnly || !editor.Enabled) return "Error: the document cannot be changed right now.";
++        try { return action(); }
++        catch (ChartException e) { return $"Error: {e.Message}"; }
++        catch (Exception e) { return $"Error: that did not work with this chart ({e.GetType().Name}). The document has not changed."; }
++    }
++
++    /// <summary>Puts a new chart in a paragraph of its own, and gives its number.</summary>
++    int Insert(ChartKind kind, string title, ChartNumbers numbers, string after, bool atEnd)
++    {
++        numbers.Check(kind);
++        var document = editor.Document;
++        Paragraph paragraph;
++        if (atEnd || !string.IsNullOrEmpty(after)) paragraph = FindParagraph(after, atEnd, out var problem) ?? throw new ChartException(problem);
++        else
++        {
++            var caret = document.CaretPosition;
++            var part = caret.BeginUpdateDocument();
++            var inText = part.GetSubDocumentType() == SubDocumentType.Main;
++            caret.EndUpdateDocument(part);
++            if (!inText) throw new ChartException("The cursor is in a header, footer or text box, where a chart cannot go. Use after or at_end.");
++            paragraph = document.Paragraphs.Get(caret);
++        }
++        var (place, changed) = (0, false);
++        try
++        {
++            Change(document, () =>
++            {
++                if (paragraph.Range.Length > 1) // an empty paragraph is where the chart can go
++                {
++                    var end = paragraph.Range.End.ToInt() - 1;
++                    document.InsertText(document.CreatePosition(end), "\r\n");
++                    changed = true;
++                    paragraph = document.Paragraphs.Get(document.CreatePosition(end + 1));
++                }
++                if (paragraph.IsInList) document.Paragraphs.RemoveNumberingFromParagraph(paragraph);
++                if (paragraph.OutlineLevel > 0)
++                {
++                    paragraph.Style = document.ParagraphStyles[0]; // the one that all others come from
++                    paragraph.OutlineLevel = 0;
++                }
++                paragraph.LineSpacingType = ParagraphLineSpacing.Single; // a fixed height would cut the chart off
++                place = paragraph.Range.Start.ToInt();
++                var shape = document.Shapes.InsertChart(paragraph.Range.Start, WordChart.New(kind));
++                changed = true;
++                shape.TextWrapping = TextWrappingType.InLineWithText;
++                WordChart.Fill(shape, numbers);
++                WordChart.SetTitle(shape, title);
++                // ponytail: a table cell may be narrower still; Word makes the cell wider then.
++                var section = document.GetSection(paragraph.Range.Start);
++                var width = section.Columns.GetColumns() is { Count: > 1 } columns ? columns.Min(c => c.Width) : section.Page.Width - section.Margins.Left - section.Margins.Right;
++                if (width > 0 && shape.Size.Width > width) shape.Size = new SizeF(width, shape.Size.Height * width / shape.Size.Width);
++            });
++        }
++        catch (Exception)
++        {
++            if (changed) editor.Undo(); // half a chart
++            throw;
++        }
++        return Charts().FindIndex(c => c.Range.Start.ToInt() == place) + 1;
++    }
++
++    /// <summary>
++    /// Changes a copy in a document of its own and puts that in the place of the chart. DevExpress keeps a change to the chart
++    /// itself out of Undo and out of Modified, so closing would lose it without a question.
++    /// </summary>
++    void Edit(int number, Action<Shape> edit)
++    {
++        var charts = Charts();
++        if (number < 1 || number > charts.Count) throw new ChartException(charts.Count == 0 ? "There is no chart in the document." : $"There is no chart {number}; the last one is chart {charts.Count}.");
++        var document = editor.Document;
++        var old = charts[number - 1].Range;
++        using var other = new RichEditDocumentServer();
++        other.LoadDocument(document.GetOpenXmlBytes(old), DocumentFormat.OpenXml);
++        other.Document.Revisions.AcceptAll(); // who inserted the old one did not make this change
++        if (document.TrackChanges.Enabled) // the old one stays, with what is attached to it
++        {
++            foreach (var comment in other.Document.Comments.ToList()) other.Document.Comments.Remove(comment);
++            foreach (var bookmark in other.Document.Bookmarks.ToList()) other.Document.Bookmarks.Remove(bookmark);
++        }
++        var copy = other.Document.Shapes.First(s => s.Type == ShapeType.Chart);
++        edit(copy);
++        Change(document, () =>
++        {
++            var at = old.Start.ToInt();
++            document.InsertDocumentContent(document.CreatePosition(at + 1), copy.Range);
++            document.Delete(document.CreateRange(at, 1));
++        });
++    }
++}
+diff --git a/Woord/Ai/DocumentTools.cs b/Woord/Ai/DocumentTools.cs
+index 7d07d62..0d6ede1 100644
+--- a/Woord/Ai/DocumentTools.cs
++++ b/Woord/Ai/DocumentTools.cs
+@@ -1,4 +1,5 @@
+ using System.ComponentModel;
++using System.Data;
+ using System.Text;
+ using DevExpress.XtraRichEdit;
+ using DevExpress.XtraRichEdit.API.Native;
+@@ -8,7 +9,7 @@ using Microsoft.Extensions.AI;
+ namespace Woord.Ai;
+ 
+ /// <summary>What the chat can do with the open document. Every change is one undo step.</summary>
+-public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<string>> mergeFields)
++public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable?> records)
+ {
+     const int MaxCharacters = 20000;
+ 
+@@ -17,12 +18,15 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
+ 
+     public IEnumerable<AIFunction> Functions() =>
+     [
+-        Create(ReadDocument, "read_document", "Reads the document as numbered paragraphs, headings marked with # and list items with -. Those marks and the numbers are not part of the text. Long documents come in parts."),
++        Create(ReadDocument, "read_document", "Reads the document as numbered paragraphs, headings marked with # and list items with -. A chart shows as [chart 1: type, title]. Those marks and the numbers are not part of the text. Long documents come in parts."),
+         Create(ReadSelection, "read_selection", "Reads the text the user has selected."),
+         Create(ReplaceText, "replace_text", "Replaces a piece of text in the document. The text to find must match exactly, capitals included. Keeps the formatting of the text it replaces, unless the new text is Markdown."),
+         Create(ReplaceSelection, "replace_selection", "Replaces the text the user has selected."),
+         Create(InsertText, "insert_text", "Inserts new text in the document, as new paragraphs after an existing one or at the cursor."),
+-        Create(ListMergeFields, "list_merge_fields", "Lists the mail merge fields of the chosen data. In inserted text, {{Name}} becomes a merge field.")
++        Create(ListMergeFields, "list_merge_fields", "Lists the columns of the CSV or database data that the user has chosen, for insert_data_chart and as mail merge fields. In inserted text, {{Name}} becomes a merge field."),
++        Create(InsertChart, "insert_chart", "Puts a chart in the document from numbers that you give: those of a table or text in the document, or of the user. Read them first and never make them up. Afterwards list the numbers you used in your answer."),
++        Create(InsertDataChart, "insert_data_chart", "Puts a chart in the document from the CSV or database data that the user has chosen. Woord calculates the numbers from the rows; you only choose the columns and do not get to see the values."),
++        Create(ChangeChart, "change_chart", "Changes a chart in the document: its type, its title, taking out groups or series by name, or all its numbers.")
+     ];
+ 
+     AIFunction Create(Delegate method, string name, string description) => new OnUiThread(AIFunctionFactory.Create(method, name, description), editor);
+@@ -31,12 +35,13 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
+     {
+         var paragraphs = editor.Document.Paragraphs;
+         var deleted = Deleted(editor.Document);
++        var charts = Charts();
+         var text = new StringBuilder();
+         var number = Math.Max(1, first);
+         for (; number <= paragraphs.Count && text.Length < MaxCharacters; number++)
+         {
+             var paragraph = paragraphs[number - 1];
+-            var line = Text(editor.Document, paragraph.Range, deleted).Trim();
++            var line = $"{Text(editor.Document, paragraph.Range, deleted).Trim()} {Marks(charts, paragraph.Range)}".Trim();
+             var mark = paragraph.OutlineLevel > 0 ? new string('#', paragraph.OutlineLevel) + " " : paragraph.IsInList ? "- " : "";
+             if (line.Length > 0) text.AppendLine($"{number}: {mark}{line}");
+         }
+@@ -54,7 +59,8 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
+         try
+         {
+             var deleted = Deleted(part);
+-            return string.Join("\n", editor.Document.Selections.Select(s => Text(part, s, deleted).Trim()));
++            var charts = part.GetSubDocumentType() == SubDocumentType.Main ? Charts() : [];
++            return string.Join("\n", editor.Document.Selections.Select(s => $"{Text(part, s, deleted).Trim()} {Marks(charts, s)}".Trim()));
+         }
+         finally { selection.EndUpdateDocument(part); }
+     }
+@@ -75,6 +81,8 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
+         return at < end ? text.Append(part.GetText(part.CreateRange(at, end - at), TextOnly)).ToString() : text.ToString();
+     }
+ 
++    IReadOnlyList<string> MergeFields() => records() is { } table ? [.. table.Columns.Cast<DataColumn>().Select(c => c.ColumnName)] : [];
++
+     DocumentRange[] Find(string text)
+     {
+         var found = editor.Document.FindAll(text, SearchOptions.CaseSensitive);
+@@ -82,6 +90,18 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
+         return found.Length > 0 || !text.Contains('\n') ? found : editor.Document.FindAll(text.ReplaceLineEndings("\v"), SearchOptions.CaseSensitive);
+     }
+ 
++    /// <summary>The last paragraph, or the one that ends the only occurrence of a text.</summary>
++    Paragraph? FindParagraph(string after, bool atEnd, out string problem)
++    {
++        var document = editor.Document;
++        problem = "";
++        if (atEnd) return document.Paragraphs[^1];
++        var found = Find(after);
++        if (found.Length == 1) return document.Paragraphs.Get(found[0].End.ToInt() > found[0].Start.ToInt() ? document.CreatePosition(found[0].End.ToInt() - 1) : found[0].Start);
++        problem = found.Length == 0 ? "the text to insert after is not in the document." : $"the text to insert after occurs {found.Length} times. Take more of it.";
++        return null;
++    }
++
+     string ReplaceText(
+         [Description("The exact text to find. Take enough of it to be unique.")] string find,
+         [Description("The new text, Markdown allowed. Empty deletes the text.")] string replacement,
+@@ -141,14 +161,7 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
+         var document = editor.Document;
+         if (at_end || !string.IsNullOrEmpty(after))
+         {
+-            Paragraph paragraph;
+-            if (at_end) paragraph = document.Paragraphs[^1];
+-            else
+-            {
+-                var found = Find(after);
+-                if (found.Length != 1) return found.Length == 0 ? "Error: the text to insert after is not in the document." : $"Error: the text to insert after occurs {found.Length} times. Take more of it.";
+-                paragraph = document.Paragraphs.Get(found[0].End.ToInt() > found[0].Start.ToInt() ? document.CreatePosition(found[0].End.ToInt() - 1) : found[0].Start);
+-            }
++            if (FindParagraph(after, at_end, out var problem) is not { } paragraph) return $"Error: {problem}";
+             Change(document, () =>
+             {
+                 var end = document.CreatePosition(paragraph.Range.End.ToInt() - 1);
+@@ -158,7 +171,7 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
+                     document.InsertText(end, "\r\n");
+                     end = document.CreatePosition(at + 1);
+                 }
+-                Markdown.Insert(document, end, text, mergeFields(), normal: paragraph.OutlineLevel > 0); // no second heading
++                Markdown.Insert(document, end, text, MergeFields(), normal: paragraph.OutlineLevel > 0); // no second heading
+             });
+         }
+         else
+@@ -170,7 +183,7 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
+                 Change(part, () =>
+                 {
+                     var (at, size) = (caret.ToInt(), part.Range.Length);
+-                    Markdown.Insert(part, caret, text, mergeFields());
++                    Markdown.Insert(part, caret, text, MergeFields());
+                     Break(part, at, at + part.Range.Length - size, text);
+                 });
+             }
+@@ -179,7 +192,7 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
+         return "Inserted.";
+     }
+ 
+-    string ListMergeFields() => mergeFields() is { Count: > 0 } names ? string.Join("\n", names) : "No mail merge data has been chosen. The user can do that on the Mail Merge page, under Select Data.";
++    string ListMergeFields() => MergeFields() is { Count: > 0 } names ? string.Join("\n", names) : "No mail merge data has been chosen. The user can do that on the Mail Merge page, under Select Data.";
+ 
+     /// <summary>The new text goes in first, inside the old, so that it takes over the formatting. True when the end of the paragraph was asked for but stayed.</summary>
+     bool Replace(SubDocument document, DocumentRange range, string text)
+@@ -199,13 +212,13 @@ public sealed class DocumentTools(RichEditControl editor, Func<IReadOnlyList<str
+         {
+             if (length > 0) document.Delete(document.CreateRange(start, length));
+             start = first.ToInt();
+-            var blocks = Markdown.Insert(document, document.CreatePosition(start), text, mergeFields());
++            var blocks = Markdown.Insert(document, document.CreatePosition(start), text, MergeFields());
+             Break(document, start, blocks.End.ToInt(), text);
+             return stays;
+         }
+         // One character in from the start, so that the formatting is that of the old text and not of what comes before it.
+         var before = document.Range.Length;
+-        var added = Markdown.Insert(document, document.CreatePosition(start + Math.Min(1, length)), text, mergeFields());
++        var added = Markdown.Insert(document, document.CreatePosition(start + Math.Min(1, length)), text, MergeFields());
+         var inserted = document.Range.Length - before;
+         if (length > 1) document.Delete(document.CreateRange(start + 1 + inserted, length - 1));
+         if (length > 0) document.Delete(document.CreateRange(start, 1));
+diff --git a/Woord/Ai/WordChart.cs b/Woord/Ai/WordChart.cs
+new file mode 100644
+index 0000000..d88d641
+--- /dev/null
++++ b/Woord/Ai/WordChart.cs
+@@ -0,0 +1,193 @@
++using System.Text.RegularExpressions;
++using DevExpress.Spreadsheet;
++using DevExpress.Spreadsheet.Charts;
++using NewChart = DevExpress.XtraRichEdit.API.Native.ChartType;
++using Shape = DevExpress.XtraRichEdit.API.Native.Shape;
++
++namespace Woord.Ai;
++
++/// <summary>
++/// The chart of Word itself, with its data sheet. Changing one that is in the document cannot be undone and does not even
++/// count as a change, so <see cref="DocumentTools"/> does that on a copy.
++/// </summary>
++static partial class WordChart
++{
++    const string TooSpecial = "The data of this chart is laid out in a way that nothing can be left out safely (formulas, or series that do not share their labels). Give all its new numbers in data instead.";
++
++    static readonly Dictionary<ChartKind, (NewChart New, ChartType Type)> Types = new()
++    {
++        [ChartKind.Column] = (NewChart.ColumnClustered, ChartType.ColumnClustered),
++        [ChartKind.Bar] = (NewChart.BarClustered, ChartType.BarClustered),
++        [ChartKind.Line] = (NewChart.LineMarker, ChartType.LineMarker),
++        [ChartKind.Area] = (NewChart.Area, ChartType.Area),
++        [ChartKind.Pie] = (NewChart.Pie, ChartType.Pie),
++        [ChartKind.Doughnut] = (NewChart.Doughnut, ChartType.Doughnut),
++        [ChartKind.Scatter] = (NewChart.ScatterMarkers, ChartType.ScatterMarkers)
++    };
++
++    public static NewChart New(ChartKind kind) => Types[kind].New;
++
++    static ChartObject Chart(Shape shape) => (ChartObject)shape.ChartFormat.Chart;
++
++    /// <summary>Null for what is not one of our seven, such as a bubble chart or columns with a line through them.</summary>
++    public static ChartKind? KindOf(Shape shape)
++    {
++        var chart = Chart(shape);
++        ChartType[] types = chart.Series.Count == 0 ? [chart.ChartType] : [.. chart.Series.Select(s => s.SeriesType).Distinct()];
++        ChartKind?[] kinds = [.. types.Select(Kind).Distinct()];
++        return kinds.Length == 1 ? kinds[0] : null;
++    }
++
++    static ChartKind? Kind(ChartType type)
++    {
++        if (type is ChartType.PieOfPie or ChartType.BarOfPie) return null;
++        foreach (var kind in Enum.GetValues<ChartKind>())
++            if (type.ToString().StartsWith(kind.ToString(), StringComparison.Ordinal)) return kind;
++        return null;
++    }
++
++    /// <summary>Type and title, for the model. A title that is taken from the data sheet may be a value of the CSV or database, so that one is left out.</summary>
++    public static string Describe(Shape shape)
++    {
++        var chart = Chart(shape);
++        var type = KindOf(shape)?.ToString().ToLowerInvariant() ?? chart.ChartType.ToString();
++        return chart.Title is { Visible: true, TextType: ChartTextType.Value } title ? $"{type}, \"{title.PlainText.ReplaceLineEndings(" ")}\"" : $"{type}, no title";
++    }
++
++    public static void SetTitle(Shape shape, string title)
++    {
++        title = title.ReplaceLineEndings(" ").Trim();
++        var chart = Chart(shape);
++        chart.Title.SetValue(Markup().Replace(title, "< "));
++        chart.Title.Visible = title.Length > 0;
++        shape.AltText = title;
++    }
++
++    public static void ChangeKind(Shape shape, ChartKind kind)
++    {
++        var chart = Chart(shape);
++        chart.ChangeType(Types[kind].Type);
++        ShowLegend(chart, kind);
++    }
++
++    /// <summary>One series says it all in the title; a pie needs the legend to tell its slices apart.</summary>
++    static void ShowLegend(ChartObject chart, ChartKind kind) => chart.Legend.Visible = chart.Series.Count > 1 || kind is ChartKind.Pie or ChartKind.Doughnut;
++
++    /// <summary>Replaces everything in the data sheet by these numbers.</summary>
++    public static void Fill(Shape shape, ChartNumbers numbers)
++    {
++        var kind = KindOf(shape) ?? throw new ChartException("This kind of chart cannot get new numbers. Give a type as well.");
++        numbers.Check(kind);
++        var (chart, sheet) = (Chart(shape), (Worksheet)shape.ChartFormat.Worksheet);
++        foreach (var each in sheet.Workbook.Worksheets) each.Clear(each.GetUsedRange()); // Word shows the sheet, so nothing old may stay
++        var (rows, columns) = (numbers.Labels.Length, numbers.Series.Length);
++        for (var r = 0; r < rows; r++)
++            // As text, because a column of years would be taken for a series.
++            sheet.Cells[r + 1, 0].Value = kind == ChartKind.Scatter ? numbers.X![r] : numbers.Labels[r];
++        for (var c = 0; c < columns; c++)
++        {
++            sheet.Cells[0, c + 1].Value = numbers.Series[c].Name;
++            for (var r = 0; r < rows; r++)
++                if (numbers.Series[c].Values[r] is { } value) sheet.Cells[r + 1, c + 1].Value = value;
++        }
++        if (kind == ChartKind.Scatter)
++        {
++            chart.Series.Clear();
++            for (var c = 1; c <= columns; c++)
++                chart.Series.Add(sheet.Range.FromLTRB(0, 1, 0, rows), sheet.Range.FromLTRB(c, 1, c, rows)).SeriesName.SetReference(sheet.Range.FromLTRB(c, 0, c, 0));
++        }
++        else chart.SelectData(sheet.Range.FromLTRB(0, 0, columns, rows), ChartDataDirection.Column);
++        ShowLegend(chart, kind);
++    }
++
++    // ---------------------------------------------------------------- what is there
++
++    /// <summary>Where the numbers are, when it is as plain as Word makes it: one row or column of labels, and the series beside it.</summary>
++    sealed record Layout(Worksheet Sheet, bool Down, CellRange Labels, CellRange[] Values)
++    {
++        public static Layout Of(ChartObject chart)
++        {
++            var series = chart.Series.ToList();
++            if (series.Count == 0 || series.Any(s => !s.Values.IsRange || !s.Arguments.IsRange)) throw new ChartException(TooSpecial);
++            var labels = series[0].Arguments.RangeValue;
++            CellRange[] values = [.. series.Select(s => s.Values.RangeValue)];
++            var down = labels.RowCount > 1 || labels.ColumnCount == 1 && labels.TopRowIndex == values[0].TopRowIndex;
++            bool Aligned(CellRange range) => range.Areas.Count == 1 && range.Worksheet.Name == labels.Worksheet.Name && (down
++                ? range.ColumnCount == 1 && (range.TopRowIndex, range.BottomRowIndex) == (labels.TopRowIndex, labels.BottomRowIndex)
++                : range.RowCount == 1 && (range.LeftColumnIndex, range.RightColumnIndex) == (labels.LeftColumnIndex, labels.RightColumnIndex));
++            int Line(CellRange range) => down ? range.LeftColumnIndex : range.TopRowIndex;
++            var plain = Aligned(labels) && values.All(Aligned)
++                && series.All(s => Aligned(s.Arguments.RangeValue) && Line(s.Arguments.RangeValue) == Line(labels))
++                && values.Select(Line).Append(Line(labels)).Distinct().Count() == values.Length + 1;
++            return plain ? new(labels.Worksheet, down, labels, values) : throw new ChartException(TooSpecial);
++        }
++    }
++
++    /// <summary>The numbers as they are now, to check whether the chart can show them.</summary>
++    public static ChartNumbers Read(Shape shape)
++    {
++        var chart = Chart(shape);
++        var layout = Layout.Of(chart);
++        double? Number(Cell cell) => cell.Value.IsNumeric ? cell.Value.NumericValue : cell.Value.IsEmpty ? null : throw new ChartException(TooSpecial);
++        return new([.. Cells(layout.Labels).Select(c => c.DisplayText)], [.. layout.Values.Select((v, i) => new ChartSeries(chart.Series[i].SeriesName.PlainText, [.. Cells(v).Select(Number)]))])
++        {
++            X = ChartNumbers.AllOrNone(Cells(layout.Labels).Select(c => c.Value.IsNumeric ? c.Value.NumericValue : (double?)null))
++        };
++    }
++
++    static Cell[] Cells(CellRange range) =>
++        [.. from r in Enumerable.Range(range.TopRowIndex, range.RowCount) from c in Enumerable.Range(range.LeftColumnIndex, range.ColumnCount) select range.Worksheet.Cells[r, c]];
++
++    /// <summary>For a scatter: labels such as "2024" become the numbers they are. Otherwise it would count 1, 2, 3.</summary>
++    public static void MakeLabelsNumbers(Shape shape)
++    {
++        var cells = Cells(Layout.Of(Chart(shape)).Labels);
++        if (ChartNumbers.AllOrNone(cells.Select(c => c.Value.IsNumeric ? c.Value.NumericValue : ChartNumbers.ReadLabel(c.DisplayText))) is not { } numbers) return;
++        for (var i = 0; i < cells.Length; i++) cells[i].Value = numbers[i];
++    }
++
++    /// <summary>Takes groups and series out of the chart and of its data sheet, where Word would still show them.</summary>
++    public static void LeaveOut(Shape shape, string[] leaveOut, string[] keep)
++    {
++        var chart = Chart(shape);
++        var layout = Layout.Of(chart);
++        if (KindOf(shape) == null || chart.Title.TextType == ChartTextType.Reference || layout.Sheet.GetUsedRange().Any(c => c.HasFormula)) throw new ChartException(TooSpecial);
++        string[] groups = [.. Cells(layout.Labels).Select(c => c.DisplayText)], series = [.. chart.Series.Select(s => s.SeriesName.PlainText)];
++
++        // Which there are is not told: they may be values of the CSV or database.
++        (int[] Groups, int[] Series) Find(string[] names)
++        {
++            List<int> inGroups = [], inSeries = [];
++            foreach (var name in names)
++            {
++                int[] Among(string[] all) => [.. Enumerable.Range(0, all.Length).Where(i => string.Equals(all[i].Trim(), name.Trim(), StringComparison.CurrentCultureIgnoreCase))];
++                var (g, s) = (Among(groups), Among(series));
++                if (g.Length + s.Length == 0) throw new ChartException($"There is no group or series \"{name}\" in this chart. Ask the user for the exact name.");
++                if (g.Length > 0 && s.Length > 0) throw new ChartException($"Both a group and a series are called \"{name}\". Give all the new numbers in data instead.");
++                inGroups.AddRange(g);
++                inSeries.AddRange(s);
++            }
++            return ([.. inGroups], [.. inSeries]);
++        }
++        var (gone, kept) = (Find(leaveOut), Find(keep));
++        int[] Gone(int count, int[] leave, int[] stay) => [.. Enumerable.Range(0, count).Where(i => leave.Contains(i) || stay.Length > 0 && !stay.Contains(i)).OrderDescending()];
++        var (goneGroups, goneSeries) = (Gone(groups.Length, gone.Groups, kept.Groups), Gone(series.Length, gone.Series, kept.Series));
++        if (goneGroups.Length == groups.Length || goneSeries.Length == series.Length) throw new ChartException("Nothing would be left in the chart.");
++
++        var (first, lines) = (layout.Down ? layout.Labels.TopRowIndex : layout.Labels.LeftColumnIndex, layout.Values.Select(v => layout.Down ? v.LeftColumnIndex : v.TopRowIndex).ToArray());
++        void Remove(int index, bool row)
++        {
++            if (row) layout.Sheet.Rows.Remove(index); else layout.Sheet.Columns.Remove(index);
++        }
++        foreach (var i in goneSeries) chart.Series[i].Delete();
++        foreach (var line in goneSeries.Select(i => lines[i]).OrderDescending()) Remove(line, row: !layout.Down);
++        foreach (var i in goneGroups) Remove(first + i, row: layout.Down);
++
++        var now = Read(shape);
++        if (!now.Labels.SequenceEqual(groups.Where((_, i) => !goneGroups.Contains(i))) || !now.Series.Select(s => s.Name).SequenceEqual(series.Where((_, i) => !goneSeries.Contains(i))))
++            throw new ChartException(TooSpecial);
++    }
++
++    /// <summary>DevExpress draws a title with tags such as &lt;b&gt; as markup.</summary>
++    [GeneratedRegex(@"<(?=[A-Za-z/])")] private static partial Regex Markup();
++}
+diff --git a/Woord/Form1.Ai.cs b/Woord/Form1.Ai.cs
+index d3b8cd1..e52b5ed 100644
+--- a/Woord/Form1.Ai.cs
++++ b/Woord/Form1.Ai.cs
+@@ -1,4 +1,3 @@
+-using System.Data;
+ using DevExpress.AIIntegration;
+ using DevExpress.AIIntegration.WinForms;
+ using DevExpress.Utils.Behaviors;
+@@ -121,8 +120,7 @@ namespace Woord
+             }
+             if (chat == null)
+             {
+-                string[] MergeFields() => records == null ? [] : [.. records.Columns.Cast<DataColumn>().Select(c => c.ColumnName)];
+-                chat = new ChatPanel(ai, new DocumentTools(richEditControl, MergeFields), mcp, MacroTool.Create(ProposeMacro)) { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(380) };
++                chat = new ChatPanel(ai, new DocumentTools(richEditControl, () => records), mcp, MacroTool.Create(ProposeMacro)) { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(380) };
+                 chatSplitter = new SplitterControl { Dock = DockStyle.Right };
+                 Controls.Add(chatSplitter);
+                 Controls.Add(chat);

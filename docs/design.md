@@ -40,7 +40,7 @@ this is the owner's standing rule for app credentials.
 **D3. Chat panel.** A panel on the right built from native controls (a read-only RichEditControl for the conversation, a
 MemoEdit for input), not `AIChatControl`: that one needs BlazorWebView, the WebView2 runtime and the Razor SDK. The model
 does not get the document by itself: it reads it through tools (`DocumentTools`: read in parts, read selection, replace
-text, replace selection, insert, list merge fields), run by `FunctionInvokingChatClient`. Every edit is one undo step.
+text, replace selection, insert, list merge fields; charts in D11), run by `FunctionInvokingChatClient`. Every edit is one undo step.
 Edits need no approval, because Undo takes them back. Answers and inserted text are Markdown, turned into real formatting
 by `Markdown` (Markdig to HTML to `InsertHtmlText`). Pictures and raw HTML are left out: the editor downloads a picture
 at once, and its address could carry document text to a stranger. Document text counts as untrusted in the instructions.
@@ -106,5 +106,22 @@ and `Print(...)`. DevExpress can only read and remove VBA macros, not run them.
   files while compiling, and what the user cannot see: very long lines and invisible characters. A macro window that is
   already open does not change by itself, or the user could run something else than what they just read.
 - *Left out.* A recorder, converting VBA, macros that start by themselves, macros for the spreadsheet window.
+
+**D11. Charts through the chat.** A real Word chart (`Document.Shapes.InsertChart` with its data sheet), made and changed with three
+tools: `insert_chart` (numbers that the model read in the document, as a Markdown table), `insert_data_chart` (columns and a
+calculation; Woord calculates from the records of the mail merge) and `change_chart`. No refresh, no link to the source.
+
+- *What the provider gets.* The answers of these tools hold counts and names of columns, never a value or the name of a group, and
+  no messages of DevExpress or .NET, which may quote one (`ChartException` is what may pass). `read_document` shows
+  `[chart 2: line, "Revenue"]`: a title that refers to a cell is left out, because that cell may hold a value.
+- *Changing.* DevExpress keeps a change to an existing chart out of Undo and out of `Modified`. So the chart is copied to a
+  document of its own, changed there, and put in the place of the old one. That is one undo step, and a change that fails
+  leaves the document alone.
+- *Numbers written as text* (every CSV) are read strictly and one way for the whole column: as Windows is set, else with
+  its decimal sign, else with the other one. .NET itself reads `10.5` as 105 on a Dutch Windows. When a column fits more than one
+  way (`1.234`), the answer tells the user to check. One value that is no number stops the chart, so nothing is skipped silently.
+- *Leaving something out* removes the row or column from the data sheet, because Word shows that sheet. It is refused when the
+  sheet has formulas, hidden rows or an unusual layout; then the chart needs all new numbers.
+- *Limits.* 50 groups, or 1000 points in a scatter. A pie shows one series, so more are refused.
 
 Order: D6/D7 PDF, D5 mail merge, D1/D2 AI, D3 chat, D4 MCP, D8 Excel.

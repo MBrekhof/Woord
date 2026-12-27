@@ -13,3 +13,4 @@
 | REV-002: the fixes in c18c39f | 1 implementation | 6/5/0 | 11 / 0 | 1325 s, 986,850 tokens | no | A second window could wipe the API keys that the first one had saved |
 | MACRO-001 | 1 plan, 2 implementation | 7/5/3, 4/3/1, 2/3/1 | 26 / 0 and half of one, 3 accepted risk and half of one | 1358 s, 652,355 tokens without cached input, plus a run that was stopped | no | Checking a macro of the chat already ran part of it (a module initializer), before anyone had read it |
 | CHART-001 | 1 implementation | 0/0/1 | 0 / 0, 1 accepted risk | 388 s, 324,655 tokens without cached input | no | Named the cases without a test (other file formats, charts in a header); all turned out fine except the documented limits |
+| CHART-002 | 1 plan, 1 implementation | 12/3/1, 5/2/0 | 20 / 2, one carded (AI-004), 2 accepted risk | 1402 s, 596,987 tokens without cached input | no | A table without outer pipes would have put the numbers under the wrong year, without a word |
