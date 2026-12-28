@@ -12,7 +12,8 @@ Martin approved these cards on 2026-12-27; the details are on the board. The ord
 1. **XLS-003**, an Excel sheet as source and a query result as workbook.
 2. **DATA-002**, the chat writes a query and the user runs it.
 
-**DOC-003**, screenshots of a chart and of images in the README, asked by Martin.
+**DOC-003**, screenshots in the README, asked by Martin: the chart is in. The picture waits for a document of Martin with an AI picture in it, at
+`docs/images/ai-picture.docx` (not to be committed).
 
 IMG-002 can go anywhere in between:
 

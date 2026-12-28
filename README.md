@@ -11,6 +11,9 @@ WinForms and DevExpress 26.2.
   Undo. With **Track Edits** on, its changes are tracked changes that you accept or reject one by one. Select text and right-click it to proofread, translate, summarize or rewrite it.
 - **Charts.** "Make a bar chart of the table under Results", or "a pie chart of the number of customers per city" from your
   own data. It becomes a real Word chart, and the chat can change it: another type, another title, leave something out.
+
+  ![A bar chart that the chat made of the table above it](docs/images/chart.png)
+
 - **AI images.** "Put a picture of a harbour at dawn under the first heading." You read and correct the description, have the picture
   made, and insert it or have another one made. This needs an image model of Google, OpenAI or xAI.
 - **Your choice of model.** OpenAI, Anthropic, Google, Mistral, DeepSeek, Groq, xAI, Cohere, OpenRouter, or a server of your
