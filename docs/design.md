@@ -114,6 +114,8 @@ calculation; Woord calculates from the records of the mail merge) and `change_ch
 - *What the provider gets.* The answers of these tools hold counts and names of columns, never a value or the name of a group, and
   no messages of DevExpress or .NET, which may quote one (`ChartException` is what may pass). `read_document` shows
   `[chart 2: line, "Revenue"]`: a title that refers to a cell is left out, because that cell may hold a value.
+- *The axis.* Columns, bars and areas start at 0, because the reader compares their length. DevExpress starts just below the lowest value when all are close
+  together. A line may start higher, and so may a chart with negative values.
 - *Changing.* DevExpress keeps a change to an existing chart out of Undo and out of `Modified`. So the chart is copied to a
   document of its own, changed there, and put in the place of the old one. That is one undo step, and a change that fails
   leaves the document alone.

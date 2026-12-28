@@ -57,6 +57,36 @@ public class ChartToolsTests
         editor.Modified = false;
     }
 
+    [Fact]
+    public void Columns_start_at_0_and_a_line_does_not_have_to() => With("", async (editor, call) =>
+    {
+        string Start()
+        {
+            editor.LoadDocument(editor.SaveDocument(DocumentFormat.OpenXml), DocumentFormat.OpenXml); // what Word gets as well
+            var scale = Of(Charts(editor)[0]).PrimaryAxes.Last(a => a.AxisType == DevExpress.Spreadsheet.Charts.AxisType.Value).Scaling;
+            return scale.AutoMin ? "auto" : $"{scale.Min}";
+        }
+        const string close = "| | a |\n|---|---|\n| North | 23273 |\n| South | 19821 |", loss = "| | a |\n|---|---|\n| North | 23273 |\n| South | -5 |";
+        call("insert_chart", new { type = "column", title = "Sales", data = close, at_end = true });
+        Assert.Equal("0", Start());
+        foreach (var (type, start) in new[] { ("line", "auto"), ("bar", "0"), ("area", "0"), ("line", "auto"), ("column", "0") })
+        {
+            Assert.StartsWith("Changed", call("change_chart", new { chart = 1, type }));
+            Assert.Equal((type, start), (type, Start()));
+        }
+        foreach (var (data, start) in new[] { (loss, "auto"), (close, "0") })
+        {
+            Assert.StartsWith("Changed", call("change_chart", new { chart = 1, data }));
+            Assert.Equal(start, Start());
+        }
+        call("change_chart", new { chart = 1, data = loss });
+        Assert.StartsWith("Changed", call("change_chart", new { chart = 1, leave_out = "South" }));
+        Assert.Equal("0", Start());
+        Assert.StartsWith("Changed", call("change_chart", new { chart = 1, type = "pie" })); // which has no axis
+        Assert.StartsWith("Changed", call("change_chart", new { chart = 1, type = "column" }));
+        Assert.Equal("0", Start());
+    });
+
     const string Revenue = "ColumnClustered 'Revenue' 2025[Q1,Q2,Q3:10,12.5,9] 2026[Q1,Q2,Q3:14,11,17]";
 
     [Fact]

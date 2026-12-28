@@ -68,6 +68,19 @@ static partial class WordChart
         var chart = Chart(shape);
         chart.ChangeType(Types[kind].Type);
         if (NeedsLegend(chart, kind)) chart.Legend.Visible = true;
+        SetStart(chart, kind);
+    }
+
+    /// <summary>
+    /// The reader compares the length of columns, bars and areas, so those start at 0. By itself DevExpress starts just below the lowest value when all are
+    /// close together, and then 23 looks twice as much as 20.
+    /// </summary>
+    static void SetStart(ChartObject chart, ChartKind kind)
+    {
+        if (chart.PrimaryAxes.LastOrDefault(a => a.AxisType == AxisType.Value)?.Scaling is not { LogScale: false } scale || chart.Series.Any(s => !s.Values.IsRange)) return;
+        if (kind is ChartKind.Column or ChartKind.Bar or ChartKind.Area && (scale.AutoMax || scale.Max > 0)
+            && chart.Series.All(s => s.Values.RangeValue.All(c => !c.Value.IsNumeric || c.Value.NumericValue >= 0))) (scale.AutoMin, scale.Min) = (false, 0);
+        else if (!scale.AutoMin && scale.Min == 0) scale.AutoMin = true; // from when it had another type or other numbers
     }
 
     /// <summary>One series says it all in the title; a pie needs the legend to tell its slices apart.</summary>
@@ -98,6 +111,7 @@ static partial class WordChart
         }
         else chart.SelectData(sheet.Range.FromLTRB(0, 0, columns, rows), ChartDataDirection.Column);
         chart.Legend.Visible = NeedsLegend(chart, kind);
+        SetStart(chart, kind);
     }
 
     // ---------------------------------------------------------------- what is there
@@ -195,6 +209,7 @@ static partial class WordChart
         if (!now.Labels.SequenceEqual(Left(groups, goneGroups)) || now.Series.Length != stays.Length
             || now.Series.Zip(stays).Any(s => s.First.Name != s.Second.Name || !s.First.Values.SequenceEqual(Left(s.Second.Values, goneGroups))))
             throw new ChartException(TooSpecial);
+        SetStart(chart, KindOf(shape)!.Value);
     }
 
     /// <summary>DevExpress draws a title with tags such as &lt;b&gt; as markup.</summary>
