@@ -35,6 +35,7 @@
     <!-- Its build files stay here: they would give the test project the WPF control again. -->
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" PrivateAssets="contentfiles;analyzers;build;buildTransitive" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.2" />
+    <PackageReference Include="Microsoft.SqlServer.TransactSql.ScriptDom" Version="180.154.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <PackageReference Include="Npgsql" Version="10.0.4" />
   </ItemGroup>

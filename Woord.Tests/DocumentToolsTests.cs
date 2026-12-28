@@ -18,7 +18,7 @@ public class DocumentToolsTests
     }
 
     /// <summary>Runs on a UI thread with a message loop, and calls the tools from a worker thread, as the chat does.</summary>
-    internal static void With(string text, Func<RichEditControl, Func<string, object?, string>, Task> test, DataTable? records = null, Func<string, ImageShape, CancellationToken, MadeImage?>? image = null, Func<bool>? track = null)
+    internal static void With(string text, Func<RichEditControl, Func<string, object?, string>, Task> test, DataTable? records = null, Func<string, ImageShape, CancellationToken, MadeImage?>? image = null, Func<bool>? track = null, Databases? databases = null)
     {
         Exception? failure = null;
         var thread = new Thread(() =>
@@ -32,7 +32,7 @@ public class DocumentToolsTests
                 {
                     editor.Document.Text = text;
                     editor.ClearUndo();
-                    var tools = new DocumentTools(editor, () => records ?? Records(), image, track).Functions().ToDictionary(f => f.Name);
+                    var tools = new DocumentTools(editor, () => records ?? Records(), image, track, databases).Functions().ToDictionary(f => f.Name);
                     await test(editor, (name, arguments) =>
                     {
                         var call = Task.Run(async () => (await tools[name].InvokeAsync(new AIFunctionArguments(

@@ -13,7 +13,8 @@ namespace Woord.Ai;
 /// <summary>What the chat can do with the open document. Every change is one undo step.</summary>
 /// <param name="image">Shows the description of a picture and has it made; null when the user does not want it. Without it there is no tool for pictures.</param>
 /// <param name="track">Whether every change has to be a tracked one, also when the user is not tracking changes.</param>
-public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable?> records, Func<string, ImageShape, CancellationToken, MadeImage?>? image = null, Func<bool>? track = null)
+/// <param name="databases">Without it there are no tools for questions to a database.</param>
+public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable?> records, Func<string, ImageShape, CancellationToken, MadeImage?>? image = null, Func<bool>? track = null, Databases? databases = null)
 {
     internal const string Author = "Woord AI";
     const int MaxCharacters = 20000;
@@ -32,7 +33,12 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
         Create(InsertChart, "insert_chart", "Puts a chart in the document from numbers that you give: those of a table or text in the document, or of the user. Read them first and never make them up. Afterwards list the numbers you used in your answer."),
         Create(InsertDataChart, "insert_data_chart", "Puts a chart in the document from the CSV or database data that the user has chosen. Woord calculates the numbers from the rows; you only choose the columns and do not get to see the values."),
         Create(ChangeChart, "change_chart", "Changes a chart in the document: its type, its title, taking out groups or series by name, or all its numbers."),
-        .. image == null ? (AIFunction[])[] : [Create(InsertImage, "insert_image", "Has an image model make a picture and puts it in the document. Only when the user asks for a picture; for numbers use a chart. The user first gets to see the description, can change it, and decides about the picture.")]
+        .. image == null ? (AIFunction[])[] : [Create(InsertImage, "insert_image", "Has an image model make a picture and puts it in the document. Only when the user asks for a picture; for numbers use a chart. The user first gets to see the description, can change it, and decides about the picture.")],
+        .. databases == null ? (AIFunction[])[] :
+        [
+            Create(ListTables, "list_tables", "Lists the tables and columns of a database that the user has set up on the Data page. Only their names and types, never records. Without a source it gives the names of the databases when there are more."),
+            Create(AskData, "ask_data", "For a question about what is in such a database. Shows your query to the user, who can change it, runs it, and decides whether the answer goes in the document as a table or a chart. You do not get to see the records. Call list_tables first.")
+        ]
     ];
 
     AIFunction Create(Delegate method, string name, string description) => new OnUiThread(AIFunctionFactory.Create(method, name, description), editor);

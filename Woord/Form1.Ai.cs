@@ -7,6 +7,7 @@ using DevExpress.XtraEditors;
 using DevExpress.XtraEditors.Repository;
 using Woord.Ai;
 using Woord.Macros;
+using Woord.MailMerge;
 
 namespace Woord
 {
@@ -123,6 +124,26 @@ namespace Woord
             return ImageForm.Ask(this, description, shape, profile, cancellation);
         }
 
+        readonly HashSet<(string? Model, string? Server, SourceKind Kind, string Connection)> namesAllowed = []; // the connection too: another window can change what a name stands for
+
+        Databases DatabasesForChat() => new(
+            () =>
+            {
+                ReloadSettings(tell: false);
+                return [.. settings.DataSources.Where(s => !s.IsFile)];
+            },
+            source =>
+            {
+                var key = (settings.AiProfile?.Name, settings.AiProfile?.BaseUrl, source.Kind, source.ConnectionString);
+                if (namesAllowed.Contains(key)) return true;
+                // No is the default button: this can appear while the user is typing.
+                var allowed = XtraMessageBox.Show(this, $"The chat wants to know which tables and columns {source.Name} has, to write a query.\n\nTheir names go to {settings.AiProfile?.Name}. No records go there.\n\nAllow this until Woord closes?",
+                    "Woord", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+                if (allowed) namesAllowed.Add(key);
+                return allowed;
+            },
+            (source, query, kind, cancellation) => QueryForm.Ask(this, source, query, kind, cancellation));
+
         void ShowMcpSettings()
         {
             if (!ReloadSettings()) return;
@@ -142,7 +163,7 @@ namespace Woord
             }
             if (chat == null)
             {
-                chat = new ChatPanel(ai, new DocumentTools(richEditControl, () => records, MakeImage, () => trackButton.Down), mcp, MacroTool.Create(ProposeMacro)) { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(380) };
+                chat = new ChatPanel(ai, new DocumentTools(richEditControl, () => records, MakeImage, () => trackButton.Down, DatabasesForChat()), mcp, MacroTool.Create(ProposeMacro)) { Dock = DockStyle.Right, Width = LogicalToDeviceUnits(380) };
                 chatSplitter = new SplitterControl { Dock = DockStyle.Right };
                 Controls.Add(chatSplitter);
                 Controls.Add(chat);

@@ -11,8 +11,6 @@ namespace Woord
     /// <summary>The Data page of the ribbon: the sources, and their records as a table. The mail merge, the charts and the macros use the same records.</summary>
     public partial class Form1
     {
-        const int MaxTableRows = 1000, MaxTableColumns = 63; // a second per thousand rows; and what Word can open
-
         readonly RepositoryItemComboBox sourceNames = new() { TextEditStyle = DevExpress.XtraEditors.Controls.TextEditStyles.DisableTextEditor, NullText = "Choose a source" };
         internal BarEditItem sourceChoice = null!;
         internal BarStaticItem dataInfo = null!;
@@ -123,16 +121,16 @@ namespace Woord
         {
             if (records == null) return;
             void Tell(string text) => XtraMessageBox.Show(this, text, "Woord", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            if (records.Columns.Count > MaxTableColumns)
+            if (records.Columns.Count > DocumentTools.MaxTableColumns)
             {
-                Tell($"This data has {records.Columns.Count} fields, and a table in Word has at most {MaxTableColumns} columns.\nChoose fewer fields in the query of the source.");
+                Tell($"This data has {records.Columns.Count} fields, and a table in Word has at most {DocumentTools.MaxTableColumns} columns.\nChoose fewer fields in the query of the source.");
                 return;
             }
-            if (records.Rows.Count > MaxTableRows && XtraMessageBox.Show(this, $"This data has {records.Rows.Count} records. A table gets at most {MaxTableRows}.\n\nInsert the first {MaxTableRows}?",
+            if (records.Rows.Count > DocumentTools.MaxTableRows && XtraMessageBox.Show(this, $"This data has {records.Rows.Count} records. A table gets at most {DocumentTools.MaxTableRows}.\n\nInsert the first {DocumentTools.MaxTableRows}?",
                 "Woord", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             Cursor.Current = Cursors.WaitCursor;
             bool inserted;
-            try { inserted = new DocumentTools(richEditControl, () => records).InsertTable(records, MaxTableRows); }
+            try { inserted = new DocumentTools(richEditControl, () => records).InsertTable(records, DocumentTools.MaxTableRows); }
             finally { Cursor.Current = Cursors.Default; }
             if (!inserted) Tell("A table cannot go here. The document may be protected, or cells of a table are selected.");
             richEditControl.Focus();

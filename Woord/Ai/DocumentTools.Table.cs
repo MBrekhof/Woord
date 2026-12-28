@@ -8,6 +8,14 @@ namespace Woord.Ai;
 
 public sealed partial class DocumentTools
 {
+    internal const int MaxTableRows = 1000, MaxTableColumns = 63; // a second per thousand rows; and what Word can open
+
+    static (int Rows, List<List<object>> Columns) Cells(DataTable data, int maxRows)
+    {
+        var rows = data.Rows.Cast<DataRow>().Take(maxRows).ToList();
+        return (rows.Count, data.Columns.Cast<DataColumn>().Select(c => rows.Select(r => r[c]).ToList()).ToList());
+    }
+
     /// <summary>
     /// Puts the first records in a table, after the paragraph of the cursor. Not a tool of the chat. False when the editor allows no table there.
     /// </summary>
@@ -15,8 +23,7 @@ public sealed partial class DocumentTools
     {
         // Document.Tables itself looks at nothing, not even at a protected document.
         if (!editor.Enabled || !editor.CreateCommand(RichEditCommandId.InsertTable).CanExecute()) return false;
-        var rows = data.Rows.Cast<DataRow>().Take(maxRows).ToList();
-        var columns = data.Columns.Cast<DataColumn>().Select(c => rows.Select(r => r[c]).ToList()).ToList();
+        var (rows, columns) = Cells(data, maxRows);
         var caret = editor.Document.CaretPosition;
         var part = caret.BeginUpdateDocument();
         // A selected paragraph ends where the next one starts, and that can be a cell of a table.
@@ -24,7 +31,7 @@ public sealed partial class DocumentTools
         var place = selected.Length > 0 && selected.End.ToInt() == caret.ToInt() ? part.CreatePosition(caret.ToInt() - 1) : caret;
         try
         {
-            Change(part, () => Fill(part, NewTable(part, place, rows.Count + 1, columns.Count), data, columns));
+            Change(part, () => Fill(part, NewTable(part, place, rows + 1, columns.Count), data, columns));
         }
         finally { caret.EndUpdateDocument(part); }
         editor.ScrollToCaret();

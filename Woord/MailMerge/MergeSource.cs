@@ -127,15 +127,21 @@ public sealed partial record MergeSource
 
     // ---------------------------------------------------------------- databases
 
-    DbConnection Connect() => Kind switch
+    DbConnection Connect(bool readOnly = false)
     {
-        SourceKind.SqlServer => new SqlConnection(ConnectionString),
-        SourceKind.PostgreSql => new NpgsqlConnection(ConnectionString),
-        // Just a file name will do, and never create a database by mistyping one.
-        SourceKind.Sqlite => new SqliteConnection(ConnectionString.Contains('=') && !File.Exists(ConnectionString.Trim().Trim('"')) ? ConnectionString
-            : new SqliteConnectionStringBuilder { DataSource = ConnectionString.Trim().Trim('"'), Mode = SqliteOpenMode.ReadOnly }.ToString()),
-        _ => throw new InvalidOperationException($"{Kind} is not a database")
-    };
+        switch (Kind)
+        {
+            case SourceKind.SqlServer: return new SqlConnection(ConnectionString);
+            // Without a pool nothing that a query sets stays behind for the next one.
+            case SourceKind.PostgreSql: return new NpgsqlConnection(readOnly ? new NpgsqlConnectionStringBuilder(ConnectionString) { Pooling = false }.ToString() : ConnectionString);
+            case SourceKind.Sqlite:
+                // Just a file name will do, and never create a database by mistyping one.
+                var file = ConnectionString.Trim().Trim('"');
+                if (!ConnectionString.Contains('=') || File.Exists(file)) return new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file, Mode = SqliteOpenMode.ReadOnly, Pooling = !readOnly }.ToString());
+                return new SqliteConnection(readOnly ? new SqliteConnectionStringBuilder(ConnectionString) { Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString() : ConnectionString);
+            default: throw new InvalidOperationException($"{Kind} is not a database");
+        }
+    }
 
     /// <summary>Tables and views, quoted and ready for a query.</summary>
     public async Task<List<string>> TablesAsync(CancellationToken cancellation = default)
@@ -166,20 +172,22 @@ public sealed partial record MergeSource
         command.Transaction = transaction;
         command.CommandText = Query;
         command.CommandTimeout = 60;
+        await using var reader = await command.ExecuteReaderAsync(cancellation);
+        return await Read(reader, limit, command.Cancel, cancellation);
+    }
 
+    static async Task<DataTable> Read(DbDataReader reader, int limit, Action cancel, CancellationToken cancellation)
+    {
         var table = new DataTable();
-        await using (var reader = await command.ExecuteReaderAsync(cancellation))
+        for (var i = 0; i < reader.FieldCount; i++) AddColumn(table, reader.GetName(i), typeof(object));
+        var values = new object[reader.FieldCount];
+        while (table.Rows.Count < limit && await reader.ReadAsync(cancellation))
         {
-            for (var i = 0; i < reader.FieldCount; i++) AddColumn(table, reader.GetName(i), typeof(object));
-            var values = new object[reader.FieldCount];
-            while (table.Rows.Count < limit && await reader.ReadAsync(cancellation))
-            {
-                reader.GetValues(values);
-                for (var i = 0; i < values.Length; i++) values[i] = Printable(values[i]);
-                table.Rows.Add(values);
-            }
-            if (table.Rows.Count >= limit) command.Cancel(); // do not wait for the rest of a large result
+            reader.GetValues(values);
+            for (var i = 0; i < values.Length; i++) values[i] = Printable(values[i]);
+            table.Rows.Add(values);
         }
+        if (table.Rows.Count >= limit) cancel(); // do not wait for the rest of a large result
         return table;
     }
 

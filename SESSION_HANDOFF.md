@@ -1,15 +1,13 @@
 # Session handoff, 2026-12-28
 
-Everything is on `master` and pushed; no card is in progress. All 537 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
+Everything is on `master` and pushed; no card is in progress. All 602 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
 are merged and hold nothing extra. `Woord/Properties/` (a ClickOnce publish profile of Visual Studio) is not in git, and not needed since INST-001.
 
 Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card that changes the app, `install.ps1` upgrades it; Woord has to be closed.
 
 ## Next
 
-Martin approved these cards on 2026-12-27; the details are on the board. The order is a proposal of Claude, one card per session:
-
-1. **DATA-002**, the chat writes a query and the user runs it.
+Of the cards that Martin approved on 2026-12-27 only DOC-003 is left; the rest is on the board.
 
 **DOC-003**, screenshots in the README, asked by Martin: the chart is in. The picture waits for a document of Martin with an AI picture in it, at
 `docs/images/ai-picture.docx` (not to be committed).
@@ -42,6 +40,8 @@ Martin approved these cards on 2026-12-27; the details are on the board. The ord
 | APP-001 | the commit "APP-001: An icon and a splash screen" | Icon C for now; the splash screen only when no other Woord is open |
 | XLS-003 | the commit "XLS-003: Excel files as a source, and records as a workbook" | A sheet as source for the mail merge, charts and *As Table*; *As Workbook* on the Data page |
 | IMG-002 | the commit "IMG-002: Photos from the web, with their credit line" | *Web Photo* on the Insert page, from Openverse |
+| APP-003 | the commit "APP-003: Remove the button Reviewing Pane" | It did nothing |
+| DATA-002 | the commit "DATA-002: Ask your data" | The chat writes a query for a database, the user runs it, and the answer becomes a table or chart |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.
@@ -91,6 +91,9 @@ message by mistake; the commit after it has the right text.
   to the button. Not tried: a CMYK photo. The fixes after the second review were read by no reviewer; see
   `docs/reviews/2026-12-28-img-002/round-2-implementation-decisions.md`.
 - The button Reviewing Pane on the Review page is gone, because it did nothing (APP-003). Decided by Claude and open for a veto; the pane itself would be a new feature.
+- Ask your data, decided by Claude and open for a veto: Woord asks once per database before names of tables and columns go to the provider; only databases, not CSV or
+  Excel; one more package, the SQL parser of Microsoft; *Let the chat correct it* sends only errors about the query itself; no *Save as source*. Not tried with a real model;
+  see `docs/reviews/2026-12-28-data-002/round-2-implementation-decisions.md`.
 - For Martin: which icon? `docs/icons/sheet.png` shows A to D; C is in now. For another one: copy its svg over `Woord/Woord.svg` and make `Woord.ico` of
   it (16 to 256 pixels). The smaller windows, such as Data sources, still have the default icon of .NET.
 - For Martin: may the two bugs of tracked changes (below) be reported to DevExpress?
@@ -108,6 +111,7 @@ message by mistake; the commit after it has the right text.
 - Tables: fill one between `BeginUpdate` and `EndUpdate` of the table itself, or 100 rows take 8 seconds. `Tables.Create` right after another table makes
   one table of the two, and looks at no protection.
 
+- Queries of the chat go through `MergeSource.AskAsync`, never through `QueryAsync`: a rollback does not stop `COMMIT; DROP TABLE x`.
 - Charts: `OfficeCharts.Instance.ActivateWinFormsCharts()` has to run before an editor is created, or DevExpress drops the charts of a
   document without a word. `Form1` does it; a new way to start Woord has to do it too.
 - Charts: a change to an existing chart is not in Undo and does not set `Modified`. `Edit` in `DocumentTools.Charts.cs` changes a copy and
@@ -129,7 +133,7 @@ message by mistake; the commit after it has the right text.
 - `Woord.Tests.exe --resave <from> <to>` opens and saves a file with the real `Form1`, in a process of its own.
 - The tests can run in three parts at the same time after one build (`dotnet test --no-build --filter`): Chart, Macro, the rest.
   That takes half a minute. Use `FullyQualifiedName~`; `Name~` finds nothing.
-- `docs/design.md` has the decisions (D1 to D17) as built.
+- `docs/design.md` has the decisions (D1 to D19) as built.
 - `Woord.exe <file>` opens a document or a workbook, `Woord.exe /sheet` an empty workbook.
 - The AI client can be registered once per process, so a test process can have only one `Form1` or `SheetForm`.
 - `EditorLocks` reads an internal member of DevExpress to repair the editor after a macro that breaks off; the tests

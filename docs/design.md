@@ -220,4 +220,19 @@ that links to its page and its licence.
   not the new one.
 - *Known.* Openverse often has no thumbnail for a photo of Wikimedia; the window says *No preview* then.
 
+**D19. Questions to a database.** The chat writes a query (`ask_data`), `QueryForm` shows it, the user can change it and runs it, and the answer goes in the document as a table or a
+chart. Only for the sources of the Data page that are a database.
+
+- *Only reading.* A rollback is no protection against `COMMIT; DROP TABLE x`, and a model can write that after reading a document of someone else. So `AskAsync` lets
+  the database refuse. SQLite: an authorizer that allows selecting and nothing else, because opened for reading it still writes a copy with `VACUUM INTO`.
+  PostgreSQL: a transaction that only reads, and the query as one command of a batch, of which the server takes one statement; COPY is stopped by the first word.
+  SQL Server cannot do this, so the parser of Microsoft (ScriptDom) has to find one SELECT, with only kinds of tables from a list. A function that does more by itself gets through;
+  the window says so, and an account that may only read prevents it.
+- *What the provider gets.* The names of tables and columns, after the user has allowed that for this model and this connection, until Woord closes. Then the query is its own. About the
+  answer it hears how many rows and columns there are. An error of the database can quote a value, so only an error from compiling the query can go back, when the user presses *Let
+  the chat correct it*. What has been inserted is part of the document, and the chat can read the document.
+- *Wrong answers that look right.* The records on show always belong to the query on show. A chart needs every name in the first column once.
+- *The records of the window* for the mail merge stay as they are.
+- *Tested* against a real SQL Server (LocalDB) and PostgreSQL 17 by hand; the tests in the repo have only SQLite and the parser.
+
 Order: D6/D7 PDF, D5 mail merge, D1/D2 AI, D3 chat, D4 MCP, D8 Excel.
