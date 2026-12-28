@@ -1,7 +1,7 @@
 # Session handoff, 2026-12-28
 
-Everything is on `master` and pushed; no card is in progress. All 661 tests passed after DATA-003; for MACRO-004, which changes no code of the app, only the macro and XAF tests ran (119, all pass). The branches `feature/ai-mailmerge-pdf` and `feature/macros`
-are merged and hold nothing extra. `Woord/Properties/` (a ClickOnce publish profile of Visual Studio) is not in git, and not needed since INST-001.
+Everything is on `master` and pushed; no card is in progress. All 661 tests passed after DATA-003; for MACRO-004, which changes no code of the app, only the macro and XAF tests
+ran (119, all pass). `master` is the only branch. `Woord/Properties/` (a ClickOnce publish profile of Visual Studio) is not in git, and not needed since INST-001.
 
 Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card that changes the app, `install.ps1` upgrades it; Woord has to be closed.
 
