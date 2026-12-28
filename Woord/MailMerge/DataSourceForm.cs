@@ -6,7 +6,7 @@ using DevExpress.XtraGrid.Views.Grid;
 
 namespace Woord.MailMerge;
 
-/// <summary>The sources Woord can read records from, each a text file or a database query, with a preview.</summary>
+/// <summary>The sources Woord can read records from, each a text file, an Excel file or a database query, with a preview.</summary>
 public sealed class DataSourceForm : XtraForm
 {
     const int PreviewRows = 100;
@@ -14,16 +14,17 @@ public sealed class DataSourceForm : XtraForm
     readonly ListBoxControl list = new() { Dock = DockStyle.Fill };
     readonly SimpleButton add = new() { Text = "Add" }, remove = new() { Text = "Remove" };
     readonly TextEdit name = new();
-    readonly ComboBoxEdit kind = new(), delimiter = new(), tables = new();
+    readonly ComboBoxEdit kind = new(), delimiter = new(), sheets = new(), tables = new();
     readonly ButtonEdit file = new();
-    readonly CheckEdit header = new() { Text = "The first line has the column names" };
+    readonly CheckEdit header = new() { Text = "The first row has the column names" };
     readonly MemoEdit connection = new(), query = new();
     readonly SimpleButton connect = new() { Text = "Connect" }, preview = new() { Text = "Preview" };
     readonly SimpleButton ok = new() { Text = "Use this data" }, save = new() { Text = "Save" }, cancel = new() { Text = "Cancel", DialogResult = DialogResult.Cancel };
     readonly GridControl grid = new();
     readonly LabelControl status = new() { AutoSizeMode = LabelAutoSizeMode.None, AutoEllipsis = true };
-    readonly TableLayoutPanel top = Rows(), csvPanel = Rows(), databasePanel = Rows();
+    readonly TableLayoutPanel top = Rows(), filePanel = Rows(), databasePanel = Rows();
     readonly CancellationTokenSource closing = new();
+    readonly LabelControl delimiterLabel, sheetsLabel;
     bool busy, showing;
 
     static readonly (string Name, char? Value)[] Delimiters =
@@ -45,16 +46,17 @@ public sealed class DataSourceForm : XtraForm
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = MinimizeBox = MaximizeBox = false;
 
-        foreach (var box in new[] { kind, delimiter, tables }) box.Properties.TextEditStyle = TextEditStyles.DisableTextEditor;
+        foreach (var box in new[] { kind, delimiter, sheets, tables }) box.Properties.TextEditStyle = TextEditStyles.DisableTextEditor;
         kind.Properties.Items.AddRange(MergeSource.Kinds.Select(k => k.Name).ToArray());
         delimiter.Properties.Items.AddRange(Delimiters.Select(d => d.Name).ToArray());
-        file.Properties.NullValuePrompt = "Choose a .csv or .txt file";
+        sheets.Properties.NullValuePrompt = "The first sheet";
         connection.Height = 52;
         query.Height = 90;
 
-        Add(csvPanel, "File", file);
-        Add(csvPanel, "Separator", delimiter);
-        Add(csvPanel, "", header);
+        Add(filePanel, "File", file);
+        delimiterLabel = Add(filePanel, "Separator", delimiter);
+        sheetsLabel = Add(filePanel, "Sheet", sheets);
+        Add(filePanel, "", header);
         Add(databasePanel, "Connection", connection);
         Add(databasePanel, "", connect);
         Add(databasePanel, "Table", tables);
@@ -82,7 +84,7 @@ public sealed class DataSourceForm : XtraForm
         var listButtons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
         listButtons.Controls.AddRange([add, remove]);
         // A row of its own for each: a hidden panel would otherwise let the next ones move up.
-        foreach (var (row, control) in new Control[] { top, csvPanel, databasePanel, previewRow, grid, buttons }.Index())
+        foreach (var (row, control) in new Control[] { top, filePanel, databasePanel, previewRow, grid, buttons }.Index())
         {
             control.Margin = control.Margin with { Left = 12 };
             layout.Controls.Add(control, 1, row);
@@ -100,7 +102,8 @@ public sealed class DataSourceForm : XtraForm
         add.Click += (_, _) => Add();
         remove.Click += (_, _) => Remove();
         kind.SelectedIndexChanged += (_, _) => { if (!showing) ShowKind(); };
-        foreach (var edit in new BaseEdit[] { name, kind, file, delimiter, header, connection, query }) edit.EditValueChanged += (_, _) => Store();
+        file.EditValueChanged += (_, _) => { if (!showing) ClearSheets(); };
+        foreach (var edit in new BaseEdit[] { name, kind, file, delimiter, sheets, header, connection, query }) edit.EditValueChanged += (_, _) => Store();
         file.ButtonClick += (_, _) => Browse();
         connect.Click += async (_, _) => await Run("Connecting...", async cancellation =>
         {
@@ -118,6 +121,14 @@ public sealed class DataSourceForm : XtraForm
         };
         preview.Click += async (_, _) => await Preview();
         delimiter.SelectedIndexChanged += async (_, _) => { if (!showing && file.Text.Length > 0) await Preview(); };
+        sheets.EditValueChanged += async (_, _) => { if (!showing && sheets.Text.Length > 0) await Preview(); };
+        sheets.QueryPopUp += async (_, e) =>
+        {
+            if (sheets.Properties.Items.Count > 0) return;
+            e.Cancel = true; // the file has to be read first
+            await Run("Reading the sheets...", async cancellation => { await FillSheets(cancellation); return ""; });
+            if (!IsDisposed && sheets.Properties.Items.Count > 0) sheets.ShowPopup();
+        };
         header.CheckedChanged += async (_, _) => { if (!showing && file.Text.Length > 0) await Preview(); };
         ok.Click += async (_, _) =>
         {
@@ -170,6 +181,7 @@ public sealed class DataSourceForm : XtraForm
         connection.Text = source.ConnectionString;
         query.Text = source.Query;
         ShowKind();
+        sheets.EditValue = source.Sheet;
         showing = false;
         SetEnabled(true);
         ShowProposal();
@@ -233,6 +245,7 @@ public sealed class DataSourceForm : XtraForm
         FilePath = file.Text.Trim().Trim('"'),
         Delimiter = Delimiters[delimiter.SelectedIndex].Value,
         HasHeader = header.Checked,
+        Sheet = sheets.Text,
         ConnectionString = connection.Text.Trim(),
         Query = query.Text.Trim()
     };
@@ -240,8 +253,11 @@ public sealed class DataSourceForm : XtraForm
     void ShowKind()
     {
         var choice = MergeSource.Kinds[kind.SelectedIndex].Kind;
-        csvPanel.Visible = choice == SourceKind.Csv;
-        databasePanel.Visible = choice != SourceKind.Csv;
+        var fromFile = choice is SourceKind.Csv or SourceKind.Excel;
+        (filePanel.Visible, databasePanel.Visible) = (fromFile, !fromFile); // reading Visible back gives false until the form is there
+        delimiter.Visible = delimiterLabel.Visible = choice == SourceKind.Csv;
+        sheets.Visible = sheetsLabel.Visible = choice == SourceKind.Excel;
+        file.Properties.NullValuePrompt = choice == SourceKind.Excel ? "Choose an Excel file" : "Choose a .csv or .txt file";
         connection.Properties.NullValuePrompt = choice switch
         {
             SourceKind.SqlServer => "Server=myserver;Database=mydb;Integrated Security=true;TrustServerCertificate=true",
@@ -249,10 +265,25 @@ public sealed class DataSourceForm : XtraForm
             _ => @"C:\path\to\file.db"
         };
         // Of the previous source.
+        ClearSheets();
         tables.Properties.Items.Clear();
         tables.Text = "";
         grid.DataSource = null;
         Tell("");
+    }
+
+    void ClearSheets()
+    {
+        sheets.Properties.Items.Clear();
+        sheets.EditValue = "";
+    }
+
+    async Task FillSheets(CancellationToken cancellation)
+    {
+        var path = Choice().FilePath;
+        var names = await Task.Run(() => ExcelFile.Sheets(path), cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        sheets.Properties.Items.AddRange(names);
     }
 
     void Tell(string text, bool error = false)
@@ -263,7 +294,7 @@ public sealed class DataSourceForm : XtraForm
 
     async void Browse()
     {
-        using var dialog = new XtraOpenFileDialog { Filter = "Text files|*.csv;*.txt;*.tsv|All files|*.*" };
+        using var dialog = new XtraOpenFileDialog { Filter = Choice().Kind == SourceKind.Excel ? Sheets.SheetForm.Filter : "Text files|*.csv;*.txt;*.tsv|All files|*.*" };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         file.Text = dialog.FileName;
         await Preview();
@@ -274,6 +305,7 @@ public sealed class DataSourceForm : XtraForm
         grid.DataSource = null; // not the old records next to a new error
         var records = await Choice().LoadAsync(PreviewRows, cancellation);
         cancellation.ThrowIfCancellationRequested();
+        if (Choice().Kind == SourceKind.Excel && sheets.Properties.Items.Count == 0) await FillSheets(cancellation);
         ((GridView)grid.MainView).Columns.Clear();
         grid.DataSource = records;
         ((GridView)grid.MainView).BestFitColumns();
@@ -308,7 +340,7 @@ public sealed class DataSourceForm : XtraForm
     void SetEnabled(bool enabled)
     {
         foreach (var control in new Control[] { list, add, save }) control.Enabled = enabled;
-        foreach (var control in new Control[] { ok, preview, remove, top, csvPanel, databasePanel }) control.Enabled = enabled && Current != null;
+        foreach (var control in new Control[] { ok, preview, remove, top, filePanel, databasePanel }) control.Enabled = enabled && Current != null;
     }
 
     static TableLayoutPanel Rows()
@@ -319,10 +351,12 @@ public sealed class DataSourceForm : XtraForm
         return panel;
     }
 
-    static void Add(TableLayoutPanel panel, string caption, Control control)
+    static LabelControl Add(TableLayoutPanel panel, string caption, Control control)
     {
-        panel.Controls.Add(new LabelControl { Text = caption, Margin = new Padding(3, 7, 3, 3) }, 0, panel.RowCount);
+        var label = new LabelControl { Text = caption, Margin = new Padding(3, 7, 3, 3) };
+        panel.Controls.Add(label, 0, panel.RowCount);
         if (control is not SimpleButton) control.Dock = DockStyle.Fill;
         panel.Controls.Add(control, 1, panel.RowCount++);
+        return label;
     }
 }

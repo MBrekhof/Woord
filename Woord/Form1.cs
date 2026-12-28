@@ -239,6 +239,18 @@ namespace Woord
             }
         }
 
+        Task writing = Task.CompletedTask;
+
+        /// <summary>Writes a file in the background. The program ends only after it, or a file could stay half written.</summary>
+        Task Write(Action write, CancellationToken cancellation) => writing = Task.Run(write, cancellation);
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            base.OnFormClosed(e);
+            try { writing.Wait(TimeSpan.FromSeconds(30)); } // it has been cancelled by now, but not every step looks at that
+            catch (AggregateException) { }
+        }
+
         void SaveSettings(Action<AppSettings> change)
         {
             try { settings = AppSettings.Update(change); }

@@ -20,8 +20,8 @@ WinForms and DevExpress 26.2.
   own such as Ollama or LM Studio.
 - **MCP servers.** Give the chat extra tools to look things up outside the document. Woord shows what a tool is about to send
   and asks first.
-- **Data.** Keep a list of sources on the **Data** page: CSV files and queries on SQL Server, PostgreSQL or SQLite. Choose one to use its
-  records in a mail merge or a chart, or put them in the document as a table.
+- **Data.** Keep a list of sources on the **Data** page: CSV files, sheets of Excel files, and queries on SQL Server, PostgreSQL or SQLite.
+  Choose one to use its records in a mail merge or a chart, put them in the document as a table, or save them as an Excel file.
 - **Mail merge.** Browse through the letters with the records of a source filled in. The result is one Word document or PDF, or a file
   per record.
 - **PDF.** Export to PDF, or open a PDF as an editable document. Scanned pages are read with OCR on your own computer.
@@ -64,7 +64,7 @@ and run it again; your settings and macros stay. The version before it is kept b
 Choose **Models** on the **AI** page, pick a provider, and fill in the API key and the model. When you use the assistant, the
 text it reads goes to that provider. With a model on your own computer it stays there.
 
-For a chart from a CSV file or database, Woord does the calculations itself. The provider gets the names of the columns and
+For a chart from a file or database, Woord does the calculations itself. The provider gets the names of the columns and
 counts such as "14 groups from 200 rows", not the rows. (A filled-in letter on the screen is text that the assistant can read, with the
 values of that one record in it.)
 
@@ -106,7 +106,9 @@ the copy the next time it starts. The copies are in `%APPDATA%\Woord\Recovery` a
 - A converted PDF keeps text, tables, pictures, headings and columns, but not drawings or coloured backgrounds. All pages get
   the size of the first page.
 - A PDF page that cannot be read stays a picture, and the status bar says so.
-- A chart shows the numbers of the moment it was made. It does not follow the document, the CSV file or the database.
+- A chart shows the numbers of the moment it was made. It does not follow the document, the file or the database.
+- From an Excel file Woord reads a whole sheet, with the names of the columns in the first row that is not empty. Percentages and amounts come in as
+  plain numbers, so a letter shows 0.15 for 15%.
 - The chat can make a new picture, but not change one that is there.
 - Charts are lost in OpenDocument files (.odt) and in old Word files (.doc) with a password.
 

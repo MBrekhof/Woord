@@ -163,7 +163,7 @@ document is saved, or closed by a user who has answered the question about savin
 - *A recovered document* has no file name, so Save asks for one: the original is not overwritten unseen. A copy that cannot be opened stays.
 - *Not covered.* The last minute, and what is being typed in a cell.
 
-**D15. Data.** The settings hold a list of named sources (`DataSources`), each a CSV file or a connection with its query. A window has the records
+**D15. Data.** The settings hold a list of named sources (`DataSources`), each a CSV file, a sheet of an Excel file, or a connection with its query. A window has the records
 of one source loaded, and the mail merge, the charts, the macros and *As Table* all use those. The one source from before is taken over at loading.
 
 - *What the ribbon shows* is the source of the records in this window, not the one used last: records never stand under the name of another
@@ -173,6 +173,12 @@ of one source loaded, and the mail merge, the charts, the macros and *As Table* 
 - *As Table* gets a paragraph of its own, as a chart. `Document.Tables` looks at nothing, so the Table button of the editor is asked whether a table
   is allowed there. Right after another table DevExpress would make one of the two. A table is filled between `BeginUpdate` and `EndUpdate` of the
   table itself; without that 100 rows take 8 seconds. At most 1,000 rows and, for Word, 63 columns.
+- *An Excel file* is read by `Workbook` (DevExpress.Document.Processor), in the background and also while Excel has it open. Numbers and dates stay what
+  they are, for charts. What would lose its meaning is read as shown: codes with zeros in front, phone numbers, times and errors. The number
+  format decides that, so a column of postal codes is all text. Merged cells count for every record below. Only cells that exist are visited: one
+  cell far away makes a range of billions.
+- *As Workbook* saves first and then opens, so there is no temporary file with data to clean up. `Worksheet.Import` leaves out or changes what a cell
+  cannot hold (a date before 1900, more than 15 digits, a quote in front), so `ExcelFile.Write` turns that into text first.
 - *Not covered.* Refreshing a table that is in a document (not wanted), and two windows that edit the list at the same time: the last one wins.
 
 **D16. Edits of the chat as tracked changes.** The button *Track Edits* on the AI page, off at first, makes every edit of the chat a tracked change

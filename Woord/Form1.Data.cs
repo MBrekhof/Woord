@@ -16,7 +16,7 @@ namespace Woord
         readonly RepositoryItemComboBox sourceNames = new() { TextEditStyle = DevExpress.XtraEditors.Controls.TextEditStyles.DisableTextEditor, NullText = "Choose a source" };
         internal BarEditItem sourceChoice = null!;
         internal BarStaticItem dataInfo = null!;
-        BarButtonItem tableButton = null!;
+        internal BarButtonItem tableButton = null!, workbookButton = null!;
         MergeSource? loaded; // where the records came from, as it was then
         bool showingSources;
 
@@ -26,12 +26,13 @@ namespace Woord
             sourceChoice.ShowingEditor += (_, _) => ReloadSettings(tell: false); // another window may have changed the list
             // Afterwards, because reading turns the ribbon off while it is still busy with this choice.
             sourceChoice.EditValueChanged += (_, _) => { if (!showingSources && sourceChoice.EditValue is string name) BeginInvoke(async () => await LoadSource(name)); };
-            var sources = Button("Sources", "dashboards/editdatasource;Svg", "Add or change sources: a CSV file or a database query", ShowDataSources);
+            var sources = Button("Sources", "dashboards/editdatasource;Svg", "Add or change sources: a CSV file, an Excel file or a database query", ShowDataSources);
             dataInfo = new BarStaticItem();
             tableButton = Button("As Table", "richedit/inserttable;Svg", "Put the records in the document as a table", InsertRecords);
+            workbookButton = Button("As Workbook", "export/exporttoxlsx;Svg", "Save the records as an Excel file and open it", async () => await SaveRecords());
 
             var page = new RibbonPage("Data");
-            foreach (var (text, items) in new (string, BarItem[])[] { ("Sources", [sources, sourceChoice, dataInfo]), ("Insert", [tableButton]) })
+            foreach (var (text, items) in new (string, BarItem[])[] { ("Sources", [sources, sourceChoice, dataInfo]), ("Use", [tableButton, workbookButton]) })
             {
                 var group = new RibbonPageGroup(text) { CaptionButtonVisible = DevExpress.Utils.DefaultBoolean.False };
                 group.ItemLinks.AddRange(items);
@@ -50,7 +51,7 @@ namespace Woord
             sourceChoice.EditValue = loaded != null && settings.DataSources.Contains(loaded) ? loaded.Name : null;
             showingSources = false;
             dataInfo.Caption = records == null ? "No data" : $"{loaded!.Name}: {records.Rows.Count} records, {records.Columns.Count} fields";
-            tableButton.Enabled = records != null;
+            tableButton.Enabled = workbookButton.Enabled = records != null;
         }
 
         void ShowDataSources()
@@ -135,6 +136,35 @@ namespace Woord
             finally { Cursor.Current = Cursors.Default; }
             if (!inserted) Tell("A table cannot go here. The document may be protected, or cells of a table are selected.");
             richEditControl.Focus();
+        }
+
+        async Task SaveRecords()
+        {
+            if (records is not { } table) return;
+            var name = string.Join("_", loaded!.Name.Split(Path.GetInvalidFileNameChars()));
+            using var dialog = new XtraSaveFileDialog { Filter = "Excel workbook|*.xlsx", DefaultExt = "xlsx", FileName = name + ".xlsx" };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            // "Sales.2026" would get no extension, and then opens as a document. The dialog has not asked about the longer name.
+            var added = !Path.GetExtension(dialog.FileName).Equals(".xlsx", StringComparison.OrdinalIgnoreCase);
+            var path = dialog.FileName + (added ? ".xlsx" : "");
+            try
+            {
+                siStatus.Caption = $"Saving {Path.GetFileName(path)}...";
+                await RunBusy(cancellation => Write(() => SafeFile.Write(path, stream => ExcelFile.Write(table, stream, cancellation), overwrite: !added), cancellation));
+                if (IsDisposed) return;
+                siStatus.Caption = $"{table.Rows.Count} records saved in {path}";
+                Program.OpenWindow(path);
+            }
+            catch (OperationCanceledException)
+            {
+                if (!IsDisposed) siStatus.Caption = "Cancelled";
+            }
+            catch (Exception e)
+            {
+                if (IsDisposed) return;
+                siStatus.Caption = "";
+                XtraMessageBox.Show(this, $"The records could not be saved.\n\n{e.Message}", "Woord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
     }
 }

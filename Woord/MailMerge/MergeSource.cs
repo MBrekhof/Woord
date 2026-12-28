@@ -10,13 +10,13 @@ using Npgsql;
 
 namespace Woord.MailMerge;
 
-public enum SourceKind { Csv, SqlServer, PostgreSql, Sqlite }
+public enum SourceKind { Csv, SqlServer, PostgreSql, Sqlite, Excel }
 
 /// <summary>Where records come from, for a mail merge, a chart or a table. Remembered in the settings.</summary>
 public sealed partial record MergeSource
 {
     internal static readonly (string Name, SourceKind Kind)[] Kinds =
-        [("Text file (CSV)", SourceKind.Csv), ("SQL Server", SourceKind.SqlServer), ("PostgreSQL", SourceKind.PostgreSql), ("SQLite", SourceKind.Sqlite)];
+        [("Text file (CSV)", SourceKind.Csv), ("Excel file", SourceKind.Excel), ("SQL Server", SourceKind.SqlServer), ("PostgreSQL", SourceKind.PostgreSql), ("SQLite", SourceKind.Sqlite)];
 
     public string Name { get; init; } = "";
     public SourceKind Kind { get; init; } = SourceKind.Csv;
@@ -24,16 +24,19 @@ public sealed partial record MergeSource
     /// <summary>Null: find out which one the file uses.</summary>
     public char? Delimiter { get; init; }
     public bool HasHeader { get; init; } = true;
+    /// <summary>Of an Excel file. Empty: the first one.</summary>
+    public string Sheet { get; init; } = "";
     public string ConnectionString { get; init; } = "";
     public string Query { get; init; } = "";
 
+    [JsonIgnore] public bool IsFile => Kind is SourceKind.Csv or SourceKind.Excel;
     [JsonIgnore] public bool IsEmpty => string.IsNullOrWhiteSpace(Name + FilePath + ConnectionString + Query);
 
     /// <summary>The same source with a name: its own, or else that of the file or the kind of database, with a number when it is taken.</summary>
     public MergeSource Named(IEnumerable<string> taken)
     {
         if (!string.IsNullOrWhiteSpace(Name)) return this;
-        var name = Kind == SourceKind.Csv ? Path.GetFileNameWithoutExtension(FilePath).Trim() : "";
+        var name = IsFile ? Path.GetFileNameWithoutExtension(FilePath).Trim() : "";
         if (name.Length == 0) name = Kinds.First(k => k.Kind == Kind).Name;
         var unique = name;
         for (var n = 2; taken.Contains(unique, StringComparer.OrdinalIgnoreCase); n++) unique = $"{name} {n}";
@@ -42,8 +45,12 @@ public sealed partial record MergeSource
 
     /// <summary>Reads the records, at most <paramref name="limit"/> of them (for a preview).</summary>
     public async Task<DataTable> LoadAsync(int limit = int.MaxValue, CancellationToken cancellation = default) =>
-        Kind == SourceKind.Csv ? await Task.Run(() => ReadCsv(limit, cancellation), cancellation)
-                               : await Task.Run(() => QueryAsync(limit, cancellation), cancellation);
+        Kind switch
+        {
+            SourceKind.Csv => await Task.Run(() => ReadCsv(limit, cancellation), cancellation),
+            SourceKind.Excel => await Task.Run(() => ExcelFile.Read(FilePath, Sheet, HasHeader, limit, cancellation), cancellation),
+            _ => await Task.Run(() => QueryAsync(limit, cancellation), cancellation)
+        };
 
     // ---------------------------------------------------------------- CSV
 
@@ -187,7 +194,7 @@ public sealed partial record MergeSource
     };
 
     /// <summary>Merge fields go by name, so every column needs a name of its own, on one line.</summary>
-    static void AddColumn(DataTable table, string name, Type type)
+    internal static void AddColumn(DataTable table, string name, Type type)
     {
         name = Whitespace().Replace(name, " ").Trim();
         if (name.Length == 0) name = $"Column{table.Columns.Count + 1}";
