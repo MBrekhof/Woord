@@ -1,17 +1,21 @@
 using System.ComponentModel;
 using System.Data;
+using System.Runtime.CompilerServices;
 using System.Text;
 using DevExpress.XtraRichEdit;
 using DevExpress.XtraRichEdit.API.Native;
 using DevExpress.XtraRichEdit.Export;
 using Microsoft.Extensions.AI;
+using Woord.Macros;
 
 namespace Woord.Ai;
 
 /// <summary>What the chat can do with the open document. Every change is one undo step.</summary>
 /// <param name="image">Shows the description of a picture and has it made; null when the user does not want it. Without it there is no tool for pictures.</param>
-public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable?> records, Func<string, ImageShape, CancellationToken, MadeImage?>? image = null)
+/// <param name="track">Whether every change has to be a tracked one, also when the user is not tracking changes.</param>
+public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable?> records, Func<string, ImageShape, CancellationToken, MadeImage?>? image = null, Func<bool>? track = null)
 {
+    internal const string Author = "Woord AI";
     const int MaxCharacters = 20000;
 
     // Bullets and numbers are not in the text itself, so replace_text would never find them.
@@ -69,7 +73,23 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
 
     /// <summary>What tracked changes have removed is still in the document, but no longer part of its text.</summary>
     List<DocumentRange> Deleted(SubDocument part) =>
-        [.. editor.Document.Revisions.Get(part).Where(r => r.Type is RevisionType.Deleted or RevisionType.MovedFrom).Select(r => r.Range).OrderBy(r => r.Start.ToInt())];
+        [.. editor.Document.Revisions.Get(part).Where(r => r.Type is RevisionType.Deleted or RevisionType.MovedFrom or RevisionType.TableRowDeleted or RevisionType.TableCellDeleted).Select(r => r.Range).OrderBy(r => r.Start.ToInt())];
+
+    /// <summary>Whether anything between two places has not been removed by a tracked change.</summary>
+    bool HasText(SubDocument part, int from, int to)
+    {
+        foreach (var gone in Deleted(part))
+        {
+            if (from >= to || gone.Start.ToInt() > from) break;
+            from = Math.Max(from, gone.End.ToInt());
+        }
+        return from < to;
+    }
+
+    /// <summary>Whether new text can go in this paragraph. Not in a heading or list item of which the text was removed: that comes back when the user rejects.</summary>
+    bool IsFree(SubDocument part, Paragraph paragraph) => IsEmpty(part, paragraph) && (paragraph.Range.Length == 1 || (paragraph.OutlineLevel == 0 && !paragraph.IsInList));
+
+    bool IsEmpty(SubDocument part, Paragraph paragraph) => !HasText(part, paragraph.Range.Start.ToInt(), paragraph.Range.End.ToInt() - 1);
 
     static string Text(SubDocument part, DocumentRange range, List<DocumentRange> deleted)
     {
@@ -87,9 +107,22 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
 
     DocumentRange[] Find(string text)
     {
-        var found = editor.Document.FindAll(text, SearchOptions.CaseSensitive);
-        // A line end within a paragraph (Shift+Enter) reads the same, but is another character.
-        return found.Length > 0 || !text.Contains('\n') ? found : editor.Document.FindAll(text.ReplaceLineEndings("\v"), SearchOptions.CaseSensitive);
+        // The editor looks through what it shows, and with All Markup or Original that includes what tracked changes have removed.
+        var review = editor.Options.Annotations.TrackChanges;
+        var shown = review.DisplayForReviewMode;
+        editor.Document.BeginUpdate(); // nothing is drawn in between, or the user would lose their place
+        if (editor.Document.Revisions.Any()) review.DisplayForReviewMode = DisplayForReviewMode.SimpleMarkup;
+        try
+        {
+            var found = editor.Document.FindAll(text, SearchOptions.CaseSensitive);
+            // A line end within a paragraph (Shift+Enter) reads the same, but is another character.
+            return found.Length > 0 || !text.Contains('\n') ? found : editor.Document.FindAll(text.ReplaceLineEndings("\v"), SearchOptions.CaseSensitive);
+        }
+        finally
+        {
+            review.DisplayForReviewMode = shown;
+            editor.Document.EndUpdate();
+        }
     }
 
     /// <summary>The last paragraph, or the one that ends the only occurrence of a text.</summary>
@@ -120,7 +153,7 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
     Paragraph OwnParagraph(Paragraph paragraph, SubDocument? part = null)
     {
         var document = part ?? editor.Document;
-        if (paragraph.Range.Length > 1)
+        if (!IsFree(document, paragraph) || paragraph.Range.Length > 1 && paragraph.LineSpacingType != ParagraphLineSpacing.Single)
         {
             var end = paragraph.Range.End.ToInt() - 1;
             document.InsertText(document.CreatePosition(end), "\r\n");
@@ -157,7 +190,7 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
     {
         if (string.IsNullOrEmpty(find)) return "Error: the text to find is empty.";
         var document = editor.Document;
-        var found = Find(find);
+        var found = Find(find).Select(r => (Start: r.Start.ToInt(), r.Length)).ToArray(); // not the ranges: one grows when text goes in right behind it
         if (found.Length == 0) return "Error: that text is not in the document. Read it again and copy the text exactly.";
         if (found.Length > 1 && !all) return $"Error: that text occurs {found.Length} times. Take more of the text around it, or set all.";
         // Line ends that the old and the new text share stay where they are.
@@ -171,7 +204,7 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
         {
             foreach (var range in found.Reverse())
             {
-                var part = document.CreateRange(range.Start.ToInt() + front, range.Length - front - back);
+                var part = document.CreateRange(range.Start + front, range.Length - front - back);
                 var rest = text[front..^back];
                 if (old.Trim('\n').Length == 0) // paragraphs are joined or blank lines added: that is meant literally
                 {
@@ -212,14 +245,14 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
             if (FindParagraph(after, at_end, out var problem) is not { } paragraph) return $"Error: {problem}";
             Change(document, () =>
             {
-                var end = document.CreatePosition(paragraph.Range.End.ToInt() - 1);
-                if (paragraph.Range.Length > 1) // an empty paragraph is where the text can go
+                var place = paragraph.Range.Start; // an empty paragraph is where the text can go
+                if (!IsFree(document, paragraph))
                 {
-                    var at = end.ToInt();
-                    document.InsertText(end, "\r\n");
-                    end = document.CreatePosition(at + 1);
+                    var end = paragraph.Range.End.ToInt() - 1;
+                    document.InsertText(document.CreatePosition(end), "\r\n");
+                    place = document.CreatePosition(end + 1);
                 }
-                Markdown.Insert(document, end, text, MergeFields(), normal: paragraph.OutlineLevel > 0); // no second heading
+                Markdown.Insert(document, place, text, MergeFields(), normal: paragraph.OutlineLevel > 0); // no second heading
             });
         }
         else
@@ -228,12 +261,7 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
             var part = caret.BeginUpdateDocument();
             try
             {
-                Change(part, () =>
-                {
-                    var (at, size) = (caret.ToInt(), part.Range.Length);
-                    Markdown.Insert(part, caret, text, MergeFields());
-                    Break(part, at, at + part.Range.Length - size, text);
-                });
+                Change(part, () => Replace(part, part.CreateRange(caret, 0), text));
             }
             finally { caret.EndUpdateDocument(part); }
         }
@@ -258,42 +286,144 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
         }
         if (Markdown.HasBlocks(text))
         {
+            var last = document.CreatePosition(start + length); // both move along: with all of a link its field goes too
             if (length > 0) document.Delete(document.CreateRange(start, length));
-            start = first.ToInt();
-            var blocks = Markdown.Insert(document, document.CreatePosition(start), text, MergeFields());
-            Break(document, start, blocks.End.ToInt(), text);
+            start = Outside(document, first.ToInt());
+            var mark = document.Paragraphs.Get(last).Range.End.ToInt() - 1;
+            var fromEnd = document.Range.End.ToInt() - mark;
+            var front = document.Paragraphs.Get(document.CreatePosition(start)).Range.Start.ToInt();
+            var atFront = !HasText(document, front, start);
+            if (atFront) start = front; // in front of what was removed, or a line would be left there
+            // With tracked changes what was removed is still there, and nothing else up to the end of its paragraph.
+            var crossedOut = editor.Document.TrackChanges.Enabled && mark > start && !HasText(document, start, mark);
+            // The blocks go in a paragraph of their own, so that Reject finds the old one as it was.
+            if (crossedOut && atFront) document.InsertText(document.CreatePosition(start), "\r\n");
+            var end = Markdown.Insert(document, document.CreatePosition(start), text, MergeFields()).End.ToInt();
+            Break(document, start, end, text);
+            if (crossedOut) DeleteMark(document, document.Range.End.ToInt() - fromEnd);
             return stays;
         }
         // One character in from the start, so that the formatting is that of the old text and not of what comes before it.
+        // Tracked, the old text would then be in two pieces to accept, so there it goes behind it.
+        var ahead = editor.Document.TrackChanges.Enabled ? length : Math.Min(1, length);
         var before = document.Range.Length;
-        var added = Markdown.Insert(document, document.CreatePosition(start + Math.Min(1, length)), text, MergeFields());
+        var added = Markdown.Insert(document, document.CreatePosition(start + ahead), text, MergeFields());
         var inserted = document.Range.Length - before;
-        if (length > 1) document.Delete(document.CreateRange(start + 1 + inserted, length - 1));
-        if (length > 0) document.Delete(document.CreateRange(start, 1));
+        if (length > ahead) document.Delete(document.CreateRange(start + ahead + inserted, length - ahead));
+        if (ahead > 0) document.Delete(document.CreateRange(start, ahead));
         Break(document, start, added.End.ToInt(), text);
         return stays;
     }
 
+    /// <summary>The place itself, or the nearest one outside a link, field or table row that a tracked change removed: what goes in there is lost on Accept.</summary>
+    int Outside(SubDocument document, int at)
+    {
+        foreach (var field in document.Fields)
+            if (field.Range.Start.ToInt() < at && field.Range.End.ToInt() > at && !HasText(document, field.Range.Start.ToInt(), field.Range.End.ToInt())) at = field.Range.Start.ToInt();
+        foreach (var row in editor.Document.Revisions.Get(document).Where(r => r.Type == RevisionType.TableRowDeleted).Select(r => r.Range).OrderBy(r => r.Start.ToInt()))
+            if (row.Start.ToInt() <= at && row.End.ToInt() > at) at = row.End.ToInt();
+        return at;
+    }
+
+    /// <summary>
+    /// A paragraph of which a tracked change removed all of the text still has its mark, and would be an empty line once the user accepts.
+    /// The mark goes too, but not where DevExpress would join what does not belong together: then the empty line stays.
+    /// </summary>
+    void DeleteMark(SubDocument document, int mark)
+    {
+        if (mark + 1 >= document.Range.End.ToInt()) return;
+        TableCell? Cell(int at) => document.Tables.GetTableCell(document.CreatePosition(at));
+        if (!Equals(Cell(mark)?.Range.Start.ToInt(), Cell(mark + 1)?.Range.Start.ToInt())) return;
+        // A mark that is a tracked insertion of ours would be gone at once.
+        if (editor.Document.Revisions.Get(document).Any(r => r.Type == RevisionType.Inserted && r.Range.Start.ToInt() <= mark && r.Range.End.ToInt() > mark)) return;
+        document.Delete(document.CreateRange(mark, 1));
+    }
+
     /// <summary>A line end at the edge of the new text starts a new paragraph there, unless one starts or ends there already.</summary>
-    static void Break(SubDocument document, int start, int end, string text)
+    void Break(SubDocument document, int start, int end, string text)
     {
         void At(int position)
         {
             position = Math.Min(position, document.Range.End.ToInt() - 1);
             var paragraph = document.Paragraphs.Get(document.CreatePosition(position)).Range;
-            if (position > paragraph.Start.ToInt() && position < paragraph.End.ToInt() - 1) document.InsertText(document.CreatePosition(position), "\r\n");
+            if (HasText(document, paragraph.Start.ToInt(), position) && HasText(document, position, paragraph.End.ToInt() - 1)) document.InsertText(document.CreatePosition(position), "\r\n");
         }
         if (end > start && text.EndsWith('\n')) At(end);
         if (text.StartsWith('\n') || text.StartsWith('\r')) At(start);
     }
 
+    bool Tracks => track?.Invoke() == true;
+
     void Change(SubDocument document, Action change)
     {
         if (editor.ReadOnly || !editor.Enabled) throw new InvalidOperationException("The document cannot be changed right now.");
+        var (tracking, annotations) = (TrackingOf(EditorLocks.ModelOf(((IRichEditControl)editor).InnerControl)), editor.Options.Annotations);
+        var before = (tracking.Enabled, tracking.TrackFormatting, annotations.Author);
         document.BeginUpdate();
-        try { change(); }
-        finally { document.EndUpdate(); }
+        try
+        {
+            // Only text and tables that come and go. DevExpress also finds formatting that nobody changed: a list item that gets
+            // a paragraph after it would lose its bullet when the user rejects that paragraph.
+            tracking.TrackFormatting = false;
+            if (Tracks) (tracking.Enabled, annotations.Author) = (true, Author);
+            var old = tracking.Enabled ? Old(document) : [];
+            change();
+            if (tracking.Enabled) PutBack(old, Old(document));
+        }
+        finally
+        {
+            (tracking.Enabled, tracking.TrackFormatting, annotations.Author) = before; // first, because tracking is saved in the document
+            document.EndUpdate();
+        }
     }
+
+    record struct Format(Paragraph Paragraph, bool Blank, ParagraphStyle Style, int List, int Level);
+
+    /// <summary>For each paragraph that is there when what this author inserted is rejected: the one that it then gets its format from.</summary>
+    List<Format> Old(SubDocument document)
+    {
+        var author = editor.Options.Annotations.Author ?? "";
+        var added = editor.Document.Revisions.Get(document)
+            .Where(r => r.Type is RevisionType.Inserted or RevisionType.MovedTo or RevisionType.TableRowInserted or RevisionType.TableCellInserted && (r.Author ?? "") == author)
+            .Select(r => (Start: r.Range.Start.ToInt(), End: r.Range.End.ToInt())).Order().ToArray();
+        var old = new List<Format>();
+        Paragraph? first = null;
+        var next = 0;
+        foreach (var paragraph in document.Paragraphs)
+        {
+            var (at, end) = (paragraph.Range.Start.ToInt(), paragraph.Range.End.ToInt());
+            while (next < added.Length && added[next].End <= at) next++;
+            var markAdded = false;
+            for (var i = next; i < added.Length && added[i].Start < end; i++)
+            {
+                if (added[i].Start <= at) at = Math.Max(at, added[i].End);
+                markAdded |= added[i].End >= end;
+            }
+            if (at < end) first ??= paragraph;
+            if (markAdded || first == null) continue;
+            old.Add(new(first, first == paragraph && at == end - 1, first.Style, first.ListIndex, first.ListLevel));
+            first = null;
+        }
+        return old;
+    }
+
+    /// <summary>DevExpress gives a paragraph the style of what is removed in front of it or inserted in it, and Reject would leave it at that.</summary>
+    static void PutBack(List<Format> before, List<Format> after)
+    {
+        if (before.Count != after.Count) return;
+        foreach (var (was, now) in before.Zip(after))
+        {
+            if (was.Blank && now.Paragraph.Range.Length > 1) continue; // new text went in there, with a format of its own
+            if (was.Style.Name != now.Style.Name) now.Paragraph.Style = was.Style;
+            if (was.List != now.List) now.Paragraph.ListIndex = was.List;
+            if (was.List >= 0 && was.Level != now.Paragraph.ListLevel) now.Paragraph.ListLevel = was.Level;
+        }
+    }
+
+    // Internal to DevExpress, so check it at the next upgrade: tests in DataTests and TrackedEditsTests fail when it is gone. The public
+    // Document.TrackChanges.TrackFormatting cannot be set in 26.2.3: it assigns its own old value.
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_DocumentTrackChangesOptions")]
+    static extern DevExpress.XtraRichEdit.Model.DocumentTrackChangesOptions TrackingOf(DevExpress.XtraRichEdit.Model.DocumentModel model);
 
     /// <summary>Tool calls arrive on a worker thread; the editor belongs to the thread of its window.</summary>
     sealed class OnUiThread(AIFunction inner, Control control) : DelegatingAIFunction(inner)

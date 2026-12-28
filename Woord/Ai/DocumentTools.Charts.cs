@@ -149,8 +149,9 @@ public sealed partial class DocumentTools
         using var other = new RichEditDocumentServer();
         other.LoadDocument(document.GetOpenXmlBytes(old), DocumentFormat.OpenXml);
         other.Document.Revisions.AcceptAll(); // who inserted the old one did not make this change
-        // The old one stays, crossed out and with what is attached to it, unless it was a tracked insertion itself.
-        if (document.TrackChanges.Enabled && !document.Revisions.Get(document).Any(r => r.Type == RevisionType.Inserted && r.Range.Start.ToInt() <= old.Start.ToInt() && r.Range.End.ToInt() >= old.End.ToInt()))
+        // The old one stays, crossed out and with what is attached to it, unless it was a tracked insertion of the same author.
+        var author = Tracks ? Author : editor.Options.Annotations.Author;
+        if ((Tracks || document.TrackChanges.Enabled) && !document.Revisions.Get(document).Any(r => r.Type == RevisionType.Inserted && (r.Author ?? "") == (author ?? "") && r.Range.Start.ToInt() <= old.Start.ToInt() && r.Range.End.ToInt() >= old.End.ToInt()))
         {
             foreach (var comment in other.Document.Comments.ToList()) other.Document.Comments.Remove(comment);
             foreach (var bookmark in other.Document.Bookmarks.ToList()) other.Document.Bookmarks.Remove(bookmark);

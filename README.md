@@ -8,7 +8,7 @@ WinForms and DevExpress 26.2.
 ## What it does
 
 - **Chat about the document.** The assistant reads the open document and changes it when you ask. Every change is one step in
-  Undo. Select text and right-click it to proofread, translate, summarize or rewrite it.
+  Undo. With **Track Edits** on, its changes are tracked changes that you accept or reject one by one. Select text and right-click it to proofread, translate, summarize or rewrite it.
 - **Charts.** "Make a bar chart of the table under Results", or "a pie chart of the number of customers per city" from your
   own data. It becomes a real Word chart, and the chat can change it: another type, another title, leave something out.
 - **AI images.** "Put a picture of a harbour at dawn under the first heading." You read and correct the description, have the picture

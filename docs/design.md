@@ -173,8 +173,24 @@ of one source loaded, and the mail merge, the charts, the macros and *As Table* 
 - *As Table* gets a paragraph of its own, as a chart. `Document.Tables` looks at nothing, so the Table button of the editor is asked whether a table
   is allowed there. Right after another table DevExpress would make one of the two. A table is filled between `BeginUpdate` and `EndUpdate` of the
   table itself; without that 100 rows take 8 seconds. At most 1,000 rows and, for Word, 63 columns.
-- *Tracked changes.* Only the table counts as a change, not its formatting. `Document.TrackChanges.TrackFormatting` cannot be set in 26.2.3 (it
-  assigns its own old value), so the internal options of the model are used.
 - *Not covered.* Refreshing a table that is in a document (not wanted), and two windows that edit the list at the same time: the last one wins.
+
+**D16. Edits of the chat as tracked changes.** The button *Track Edits* on the AI page, off at first, makes every edit of the chat a tracked change
+with *Woord AI* as author. `DocumentTools.Change` turns tracking and the author on for the edit and puts both back, before the update of the
+document ends: tracking is saved in the document.
+
+- *Formatting is never tracked* by an edit, also when the user is tracking. DevExpress finds formatting that nobody changed: a list item that gets a
+  paragraph after it loses its bullet when that paragraph is rejected. `Document.TrackChanges.TrackFormatting` cannot be set in 26.2.3 (it
+  assigns its own old value), so the internal options of the model are used.
+- *Reject must give the old document.* DevExpress gives a paragraph the style of what is removed in front of it or inserted in it, and without tracked
+  formatting nothing brings that back. So `Change` notes the style and list of every paragraph that is there after Reject (`Old`), and puts back what the
+  edit overwrote (`PutBack`). Not for a blank paragraph, because new text can have gone in there with a format of its own.
+- *Removed text is still in the document*, so a place in a paragraph says nothing about what is in front of it or after it: ask `HasText`
+  or `IsEmpty`. Searching happens as in Simple Markup, or the editor also finds what was removed. New text never goes inside a link, field or table row
+  that was removed (`Outside`): Accept would take it along.
+- *A paragraph that becomes a heading, a list or a table* stays as it was, crossed out, with the new blocks in front. Its mark goes too, so that Accept
+  leaves no empty line. Not where DevExpress would damage what follows: at the end of the document or of a cell, before a table, and when the mark
+  itself is a tracked insertion. There an empty line stays.
+- *Not covered.* The commands in the context menu, macros, and *As Table*: the user starts those.
 
 Order: D6/D7 PDF, D5 mail merge, D1/D2 AI, D3 chat, D4 MCP, D8 Excel.

@@ -1,10 +1,8 @@
 using System.Data;
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using DevExpress.XtraRichEdit;
 using DevExpress.XtraRichEdit.API.Native;
 using DevExpress.XtraRichEdit.Commands;
-using Woord.Macros;
 
 namespace Woord.Ai;
 
@@ -26,25 +24,12 @@ public sealed partial class DocumentTools
         var place = selected.Length > 0 && selected.End.ToInt() == caret.ToInt() ? part.CreatePosition(caret.ToInt() - 1) : caret;
         try
         {
-            Change(part, () =>
-            {
-                // The table itself is a tracked change; its formatting is no change of its own. Setting it by way of
-                // Document.TrackChanges does nothing in 26.2.3: that property assigns its own old value.
-                var tracking = TrackingOf(EditorLocks.ModelOf(((IRichEditControl)editor).InnerControl));
-                var formatting = tracking.TrackFormatting;
-                tracking.TrackFormatting = false;
-                try { Fill(part, NewTable(part, place, rows.Count + 1, columns.Count), data, columns); }
-                finally { tracking.TrackFormatting = formatting; }
-            });
+            Change(part, () => Fill(part, NewTable(part, place, rows.Count + 1, columns.Count), data, columns));
         }
         finally { caret.EndUpdateDocument(part); }
         editor.ScrollToCaret();
         return true;
     }
-
-    // Internal to DevExpress, so check it at the next upgrade: a test in DataTests fails when it is gone.
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_DocumentTrackChangesOptions")]
-    static extern DevExpress.XtraRichEdit.Model.DocumentTrackChangesOptions TrackingOf(DevExpress.XtraRichEdit.Model.DocumentModel model);
 
     Table NewTable(SubDocument part, DocumentPosition caret, int rows, int columns)
     {

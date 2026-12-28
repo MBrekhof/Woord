@@ -27,6 +27,9 @@ public sealed class AppSettings
 
     [JsonIgnore] public AiProfile? AiProfile => AiProfiles.Find(p => p.Name == ActiveAiProfile) ?? AiProfiles.FirstOrDefault();
 
+    /// <summary>The chat makes its changes as tracked changes.</summary>
+    public bool TrackAiEdits { get; set; }
+
     /// <summary>The model that makes pictures; null when there is none.</summary>
     public AiProfile? ImageProfile { get; set; }
 
