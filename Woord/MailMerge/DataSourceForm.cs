@@ -6,7 +6,7 @@ using DevExpress.XtraGrid.Views.Grid;
 
 namespace Woord.MailMerge;
 
-/// <summary>The sources Woord can read records from, each a text file, an Excel file or a database query, with a preview.</summary>
+/// <summary>The sources Woord can read records from, each a text file, an Excel file, a database query or an entity of an XAF application, with a preview.</summary>
 public sealed class DataSourceForm : XtraForm
 {
     const int PreviewRows = 100;
@@ -14,17 +14,19 @@ public sealed class DataSourceForm : XtraForm
     readonly ListBoxControl list = new() { Dock = DockStyle.Fill };
     readonly SimpleButton add = new() { Text = "Add" }, remove = new() { Text = "Remove" };
     readonly TextEdit name = new();
-    readonly ComboBoxEdit kind = new(), delimiter = new(), sheets = new(), tables = new();
+    readonly ComboBoxEdit kind = new(), delimiter = new(), sheets = new(), tables = new(), entities = new();
     readonly ButtonEdit file = new();
     readonly CheckEdit header = new() { Text = "The first row has the column names" };
-    readonly MemoEdit connection = new(), query = new();
+    readonly MemoEdit connection = new(), query = new(), filter = new();
+    readonly TextEdit address = new(), userName = new(), password = new();
+    readonly LabelControl open = new() { Text = "Without https others on the network can read the password." };
     readonly SimpleButton connect = new() { Text = "Connect" }, preview = new() { Text = "Preview" };
     readonly SimpleButton ok = new() { Text = "Use this data" }, save = new() { Text = "Save" }, cancel = new() { Text = "Cancel", DialogResult = DialogResult.Cancel };
     readonly GridControl grid = new();
     readonly LabelControl status = new() { AutoSizeMode = LabelAutoSizeMode.None, AutoEllipsis = true };
-    readonly TableLayoutPanel top = Rows(), filePanel = Rows(), databasePanel = Rows();
+    readonly TableLayoutPanel top = Rows(), filePanel = Rows(), databasePanel = Rows(), xafPanel = Rows();
     readonly CancellationTokenSource closing = new();
-    readonly LabelControl delimiterLabel, sheetsLabel;
+    readonly LabelControl delimiterLabel, sheetsLabel, openLabel;
     bool busy, showing;
 
     static readonly (string Name, char? Value)[] Delimiters =
@@ -46,12 +48,17 @@ public sealed class DataSourceForm : XtraForm
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = MinimizeBox = MaximizeBox = false;
 
-        foreach (var box in new[] { kind, delimiter, sheets, tables }) box.Properties.TextEditStyle = TextEditStyles.DisableTextEditor;
+        foreach (var box in new[] { kind, delimiter, sheets, tables, entities }) box.Properties.TextEditStyle = TextEditStyles.DisableTextEditor;
         kind.Properties.Items.AddRange(MergeSource.Kinds.Select(k => k.Name).ToArray());
         delimiter.Properties.Items.AddRange(Delimiters.Select(d => d.Name).ToArray());
         sheets.Properties.NullValuePrompt = "The first sheet";
         connection.Height = 52;
         query.Height = 90;
+        filter.Height = 72;
+        address.Properties.NullValuePrompt = "https://myserver/myapp";
+        password.Properties.UseSystemPasswordChar = true;
+        entities.Properties.NullValuePrompt = "Open the list to sign in and choose";
+        filter.Properties.NullValuePrompt = "City eq 'Delft'\r\nor all options: $filter=City eq 'Delft'&$select=Name,City&$expand=Department";
 
         Add(filePanel, "File", file);
         delimiterLabel = Add(filePanel, "Separator", delimiter);
@@ -61,11 +68,17 @@ public sealed class DataSourceForm : XtraForm
         Add(databasePanel, "", connect);
         Add(databasePanel, "Table", tables);
         Add(databasePanel, "Query", query);
+        Add(xafPanel, "Address", address);
+        openLabel = Add(xafPanel, "", open);
+        Add(xafPanel, "User name", userName);
+        Add(xafPanel, "Password", password);
+        Add(xafPanel, "Entity", entities);
+        Add(xafPanel, "Filter", filter);
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 2, RowCount = 6 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 2, RowCount = 7 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 220));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        foreach (var style in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize })
+        foreach (var style in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize })
             layout.RowStyles.Add(new RowStyle(style, 100));
         Add(top, "Name", name);
         Add(top, "Data from", kind);
@@ -84,14 +97,14 @@ public sealed class DataSourceForm : XtraForm
         var listButtons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
         listButtons.Controls.AddRange([add, remove]);
         // A row of its own for each: a hidden panel would otherwise let the next ones move up.
-        foreach (var (row, control) in new Control[] { top, filePanel, databasePanel, previewRow, grid, buttons }.Index())
+        foreach (var (row, control) in new Control[] { top, filePanel, databasePanel, xafPanel, previewRow, grid, buttons }.Index())
         {
             control.Margin = control.Margin with { Left = 12 };
             layout.Controls.Add(control, 1, row);
         }
         layout.Controls.Add(list, 0, 0);
-        layout.SetRowSpan(list, 5);
-        layout.Controls.Add(listButtons, 0, 5);
+        layout.SetRowSpan(list, 6);
+        layout.Controls.Add(listButtons, 0, 6);
         Controls.Add(layout);
         // Only now: this scales what is on the form at this moment.
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -103,7 +116,16 @@ public sealed class DataSourceForm : XtraForm
         remove.Click += (_, _) => Remove();
         kind.SelectedIndexChanged += (_, _) => { if (!showing) ShowKind(); };
         file.EditValueChanged += (_, _) => { if (!showing) ClearSheets(); };
-        foreach (var edit in new BaseEdit[] { name, kind, file, delimiter, sheets, header, connection, query }) edit.EditValueChanged += (_, _) => Store();
+        // Of another server or user. The choice stays: the address can just have a mistake in it.
+        foreach (var edit in new[] { address, userName, password }) edit.EditValueChanged += (_, _) =>
+        {
+            if (showing) return;
+            entities.Properties.Items.Clear();
+            grid.DataSource = null; // choosing the same entity again reads nothing
+            Tell("");
+        };
+        address.EditValueChanged += (_, _) => ShowOpen();
+        foreach (var edit in new BaseEdit[] { name, kind, file, delimiter, sheets, header, connection, query, address, userName, password, entities, filter }) edit.EditValueChanged += (_, _) => Store();
         file.ButtonClick += (_, _) => Browse();
         connect.Click += async (_, _) => await Run("Connecting...", async cancellation =>
         {
@@ -128,6 +150,20 @@ public sealed class DataSourceForm : XtraForm
             e.Cancel = true; // the file has to be read first
             await Run("Reading the sheets...", async cancellation => { await FillSheets(cancellation); return ""; });
             if (!IsDisposed && sheets.Properties.Items.Count > 0) sheets.ShowPopup();
+        };
+        entities.EditValueChanged += async (_, _) => { if (!showing && entities.Text.Length > 0) await Preview(); };
+        entities.QueryPopUp += async (_, e) =>
+        {
+            if (entities.Properties.Items.Count > 0) return;
+            e.Cancel = true; // signing in comes first
+            await Run("Signing in...", async cancellation =>
+            {
+                var names = await Choice().EntitiesAsync(cancellation);
+                cancellation.ThrowIfCancellationRequested();
+                entities.Properties.Items.AddRange(names);
+                return names.Count == 0 ? "This application has no entities to read." : "";
+            });
+            if (!IsDisposed && !closing.IsCancellationRequested && entities.Properties.Items.Count > 0) entities.ShowPopup();
         };
         header.CheckedChanged += async (_, _) => { if (!showing && file.Text.Length > 0) await Preview(); };
         ok.Click += async (_, _) =>
@@ -180,6 +216,8 @@ public sealed class DataSourceForm : XtraForm
         header.Checked = source.HasHeader;
         connection.Text = source.ConnectionString;
         query.Text = source.Query;
+        (address.Text, userName.Text, password.Text, filter.Text) = (source.Address, source.UserName, source.Password, source.Filter);
+        entities.EditValue = source.Entity;
         ShowKind();
         sheets.EditValue = source.Sheet;
         showing = false;
@@ -200,7 +238,7 @@ public sealed class DataSourceForm : XtraForm
     void Add()
     {
         // The same connection is the likely one for a second query.
-        Sources.Add(Current is { } current ? new() { Kind = current.Kind, ConnectionString = current.ConnectionString } : new());
+        Sources.Add(Current is { } current ? new() { Kind = current.Kind, ConnectionString = current.ConnectionString, Address = current.Address, UserName = current.UserName, Password = current.Password } : new());
         ShowList(Sources.Count - 1);
         name.Focus();
     }
@@ -238,23 +276,29 @@ public sealed class DataSourceForm : XtraForm
         return true;
     }
 
-    MergeSource Choice() => new()
+    MergeSource Choice()
     {
-        Name = name.Text.Trim(),
-        Kind = MergeSource.Kinds[kind.SelectedIndex].Kind,
-        FilePath = file.Text.Trim().Trim('"'),
-        Delimiter = Delimiters[delimiter.SelectedIndex].Value,
-        HasHeader = header.Checked,
-        Sheet = sheets.Text,
-        ConnectionString = connection.Text.Trim(),
-        Query = query.Text.Trim()
-    };
+        var choice = new MergeSource
+        {
+            Name = name.Text.Trim(),
+            Kind = MergeSource.Kinds[kind.SelectedIndex].Kind,
+            FilePath = file.Text.Trim().Trim('"'),
+            Delimiter = Delimiters[delimiter.SelectedIndex].Value,
+            HasHeader = header.Checked,
+            Sheet = sheets.Text,
+            ConnectionString = connection.Text.Trim(),
+            Query = query.Text.Trim()
+        };
+        // Not in a source of another kind: there nobody sees that a password is saved with it.
+        return choice.Kind != SourceKind.Xaf ? choice
+            : choice with { Address = address.Text.Trim(), UserName = userName.Text.Trim(), Password = password.Text, Entity = entities.Text, Filter = filter.Text.Trim() };
+    }
 
     void ShowKind()
     {
         var choice = MergeSource.Kinds[kind.SelectedIndex].Kind;
-        var fromFile = choice is SourceKind.Csv or SourceKind.Excel;
-        (filePanel.Visible, databasePanel.Visible) = (fromFile, !fromFile); // reading Visible back gives false until the form is there
+        var (fromFile, fromXaf) = (choice is SourceKind.Csv or SourceKind.Excel, choice == SourceKind.Xaf);
+        (filePanel.Visible, databasePanel.Visible, xafPanel.Visible) = (fromFile, !fromFile && !fromXaf, fromXaf); // reading Visible back gives false until the form is there
         delimiter.Visible = delimiterLabel.Visible = choice == SourceKind.Csv;
         sheets.Visible = sheetsLabel.Visible = choice == SourceKind.Excel;
         file.Properties.NullValuePrompt = choice == SourceKind.Excel ? "Choose an Excel file" : "Choose a .csv or .txt file";
@@ -268,9 +312,13 @@ public sealed class DataSourceForm : XtraForm
         ClearSheets();
         tables.Properties.Items.Clear();
         tables.Text = "";
+        entities.Properties.Items.Clear();
+        ShowOpen();
         grid.DataSource = null;
         Tell("");
     }
+
+    void ShowOpen() => open.Visible = openLabel.Visible = XafApi.IsOpen(address.Text); // with the empty label in front, or its row stays
 
     void ClearSheets()
     {
@@ -340,7 +388,7 @@ public sealed class DataSourceForm : XtraForm
     void SetEnabled(bool enabled)
     {
         foreach (var control in new Control[] { list, add, save }) control.Enabled = enabled;
-        foreach (var control in new Control[] { ok, preview, remove, top, filePanel, databasePanel }) control.Enabled = enabled && Current != null;
+        foreach (var control in new Control[] { ok, preview, remove, top, filePanel, databasePanel, xafPanel }) control.Enabled = enabled && Current != null;
     }
 
     static TableLayoutPanel Rows()

@@ -238,4 +238,17 @@ chart. Only for the sources of the Data page that are a database.
 - *The records of the window* for the mail merge stay as they are.
 - *Tested* against a real SQL Server (LocalDB) and PostgreSQL 17 by hand; the tests in the repo have only SQLite and the parser.
 
+**D20. An XAF application as data source.** `XafApi` signs in at the Web API of an XAF application and reads one entity with OData; the records go the way of those of any other source.
+The answers were measured on the MainDemo of DevExpress 26.2.3; see `docs/plans/2026-12-28-xaf-source.md`.
+
+- *The password and the token* go to the address of the source and nowhere else: no redirects, the entity has to be a plain name, and of the link to a next page only the query counts. A link
+  that does not fit is an error, never fewer or other records. Woord signs in once for every reading and never tries again by itself, because XAF locks an account. The password is plain text in the
+  settings, and only of a source of this kind.
+- *Fields* are those of all records together: XAF leaves out what the user may not see, so records differ. What `$expand` brings in gets the name of the reference in front. A list gives its number.
+- *Kinds of values* are decided for a whole column, because JSON does not tell a date from text, and the grid cannot sort a column with several kinds of numbers. With `odata.metadata=full` the
+  server tells them, in an answer that is 3 to 10 times as large.
+- *Dates* are the time as the server writes it, without its offset: that is the one that the application shows. The year 1 is empty.
+- *The first 100* for a preview is what the template of XAF allows (`EnableQueryFeatures(100)`). When an application allows fewer, Woord asks for all of them and shows the first.
+- *Not covered.* Other logins, services that are not XAF, and the captions of fields and enums. The chat has no part in this source: it writes SQL.
+
 Order: D6/D7 PDF, D5 mail merge, D1/D2 AI, D3 chat, D4 MCP, D8 Excel.

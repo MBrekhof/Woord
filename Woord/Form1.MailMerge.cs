@@ -17,7 +17,7 @@ namespace Woord
 
         void InitializeMailMerge()
         {
-            var select = Button("Select Data", "dashboards/editdatasource;Svg", "Choose a CSV file or a database query", ShowDataSources);
+            var select = Button("Select Data", "dashboards/editdatasource;Svg", "Choose where the records come from", ShowDataSources);
             var first = Button("First", "arrows/doublefirst;Svg", "First record", () => ShowRecord(0));
             var previous = Button("Previous", "arrows/prev;Svg", "Previous record", () => ShowRecord(MergeOptions.ActiveRecord - 1));
             var next = Button("Next", "arrows/next;Svg", "Next record", () => ShowRecord(MergeOptions.ActiveRecord + 1));

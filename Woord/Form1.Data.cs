@@ -24,7 +24,7 @@ namespace Woord
             sourceChoice.ShowingEditor += (_, _) => ReloadSettings(tell: false); // another window may have changed the list
             // Afterwards, because reading turns the ribbon off while it is still busy with this choice.
             sourceChoice.EditValueChanged += (_, _) => { if (!showingSources && sourceChoice.EditValue is string name) BeginInvoke(async () => await LoadSource(name)); };
-            var sources = Button("Sources", "dashboards/editdatasource;Svg", "Add or change sources: a CSV file, an Excel file or a database query", ShowDataSources);
+            var sources = Button("Sources", "dashboards/editdatasource;Svg", "Add or change sources: a CSV file, an Excel file, a database query or an XAF application", ShowDataSources);
             dataInfo = new BarStaticItem();
             tableButton = Button("As Table", "richedit/inserttable;Svg", "Put the records in the document as a table", InsertRecords);
             workbookButton = Button("As Workbook", "export/exporttoxlsx;Svg", "Save the records as an Excel file and open it", async () => await SaveRecords());
@@ -123,7 +123,7 @@ namespace Woord
             void Tell(string text) => XtraMessageBox.Show(this, text, "Woord", MessageBoxButtons.OK, MessageBoxIcon.Information);
             if (records.Columns.Count > DocumentTools.MaxTableColumns)
             {
-                Tell($"This data has {records.Columns.Count} fields, and a table in Word has at most {DocumentTools.MaxTableColumns} columns.\nChoose fewer fields in the query of the source.");
+                Tell($"This data has {records.Columns.Count} fields, and a table in Word has at most {DocumentTools.MaxTableColumns} columns.\nChoose fewer fields in {(loaded!.Kind == SourceKind.Xaf ? "the filter of the source, with $select" : "the query of the source")}.");
                 return;
             }
             if (records.Rows.Count > DocumentTools.MaxTableRows && XtraMessageBox.Show(this, $"This data has {records.Rows.Count} records. A table gets at most {DocumentTools.MaxTableRows}.\n\nInsert the first {DocumentTools.MaxTableRows}?",

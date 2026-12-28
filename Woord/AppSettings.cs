@@ -6,7 +6,7 @@ using Woord.MailMerge;
 namespace Woord;
 
 /// <summary>
-/// Everything Woord remembers, as readable JSON in %APPDATA%\Woord\settings.json. Connection strings and API keys are
+/// Everything Woord remembers, as readable JSON in %APPDATA%\Woord\settings.json. Connection strings, passwords and API keys are
 /// stored as typed: the file belongs to the Windows user.
 /// </summary>
 public sealed class AppSettings

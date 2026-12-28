@@ -130,7 +130,7 @@ namespace Woord
             () =>
             {
                 ReloadSettings(tell: false);
-                return [.. settings.DataSources.Where(s => !s.IsFile)];
+                return [.. settings.DataSources.Where(s => s.IsDatabase)];
             },
             source =>
             {

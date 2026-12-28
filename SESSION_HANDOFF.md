@@ -1,13 +1,14 @@
 # Session handoff, 2026-12-28
 
-Everything is on `master` and pushed; no card is in progress. All 603 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
+Everything is on `master` and pushed; no card is in progress. All 659 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
 are merged and hold nothing extra. `Woord/Properties/` (a ClickOnce publish profile of Visual Studio) is not in git, and not needed since INST-001.
 
 Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card that changes the app, `install.ps1` upgrades it; Woord has to be closed.
 
 ## Next
 
-Of the cards that Martin approved on 2026-12-27 only DOC-003 is left; the rest is on the board.
+Of the cards that Martin approved on 2026-12-27 only DOC-003 is left; the rest is on the board. New on 2026-12-28, from Martin: MACRO-003 (a debugger in the macro window, with three
+open questions for him) and MACRO-004 (an example in the macro guide that reads from an XAF application).
 
 **DOC-003**, screenshots in the README, asked by Martin: the chart is in. The picture waits for a document of Martin with an AI picture in it, at
 `docs/images/ai-picture.docx` (not to be committed).
@@ -45,6 +46,7 @@ Of the cards that Martin approved on 2026-12-27 only DOC-003 is left; the rest i
 | AI-003 | the commit "AI-003: A merge field of the chat keeps its format" | A field that the chat writes in bold is bold |
 | AI-006 | the commit "AI-006: The chat leaves a protected document alone" | Its tools changed a document in which the user could not type |
 | CHART-003 | the commit "CHART-003: Columns and bars start at 0" | They started just below the lowest value, so a small difference looked large |
+| DATA-003 | the commit "DATA-003: An XAF application as data source" | Records of an entity by way of the Web API of XAF, with a login and a filter in OData |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.
@@ -97,6 +99,9 @@ message by mistake; the commit after it has the right text.
 - Ask your data, decided by Claude and open for a veto: Woord asks once per database before names of tables and columns go to the provider; only databases, not CSV or
   Excel; one more package, the SQL parser of Microsoft; *Let the chat correct it* sends only errors about the query itself; no *Save as source*. Not tried with a real model;
   see `docs/reviews/2026-12-28-data-002/round-2-implementation-decisions.md`.
+- An XAF application as source, decided by Claude and open for a veto: the filter box also takes all options of OData (`$select`, `$expand`), so there is no list of fields; dates and times as the
+  application shows them; of a list only the number; `http` is allowed, with a note in the window; the chat has no part in it. Tried against the MainDemo of DevExpress (EF Core). Not tried: XPO, and
+  a server that divides its answer into pages. The fixes after the second review were read by no reviewer; see `docs/reviews/2026-12-28-data-003/round-2-implementation-decisions.md`.
 - Columns, bars and areas now start at 0 (CHART-003), decided by Claude and open for a veto. Charts made before stay as they are until the chat changes them.
 - A protected document (AI-006), decided by Claude and open for a veto: the chat changes nothing in it, not even in the parts that this user may edit or when it is
   protected for tracked changes only.
@@ -117,6 +122,9 @@ message by mistake; the commit after it has the right text.
 - Tables: fill one between `BeginUpdate` and `EndUpdate` of the table itself, or 100 rows take 8 seconds. `Tables.Create` right after another table makes
   one table of the two, and looks at no protection.
 
+- A real XAF Web API to test against: the MainDemo in `C:\Users\Public\Documents\DevExpress Demos 26.2\Components\XAF`. Copy it with `Directory.Packages.props`, set `isSqlServerAccessible` to false
+  in `Program.cs` for a database in memory, and start it with `--urls http://127.0.0.1:5088`. The users are Sam and John, without a password.
+- A new kind of source: ask `MergeSource.IsDatabase` for what understands SQL, not `!IsFile`.
 - Queries of the chat go through `MergeSource.AskAsync`, never through `QueryAsync`: a rollback does not stop `COMMIT; DROP TABLE x`.
 - Charts: `OfficeCharts.Instance.ActivateWinFormsCharts()` has to run before an editor is created, or DevExpress drops the charts of a
   document without a word. `Form1` does it; a new way to start Woord has to do it too.
@@ -139,7 +147,7 @@ message by mistake; the commit after it has the right text.
 - `Woord.Tests.exe --resave <from> <to>` opens and saves a file with the real `Form1`, in a process of its own.
 - The tests can run in three parts at the same time after one build (`dotnet test --no-build --filter`): Chart, Macro, the rest.
   That takes half a minute. Use `FullyQualifiedName~`; `Name~` finds nothing.
-- `docs/design.md` has the decisions (D1 to D19) as built.
+- `docs/design.md` has the decisions (D1 to D20) as built.
 - `Woord.exe <file>` opens a document or a workbook, `Woord.exe /sheet` an empty workbook.
 - The AI client can be registered once per process, so a test process can have only one `Form1` or `SheetForm`.
 - `EditorLocks` reads an internal member of DevExpress to repair the editor after a macro that breaks off; the tests

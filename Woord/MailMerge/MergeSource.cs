@@ -10,13 +10,13 @@ using Npgsql;
 
 namespace Woord.MailMerge;
 
-public enum SourceKind { Csv, SqlServer, PostgreSql, Sqlite, Excel }
+public enum SourceKind { Csv, SqlServer, PostgreSql, Sqlite, Excel, Xaf }
 
 /// <summary>Where records come from, for a mail merge, a chart or a table. Remembered in the settings.</summary>
 public sealed partial record MergeSource
 {
     internal static readonly (string Name, SourceKind Kind)[] Kinds =
-        [("Text file (CSV)", SourceKind.Csv), ("Excel file", SourceKind.Excel), ("SQL Server", SourceKind.SqlServer), ("PostgreSQL", SourceKind.PostgreSql), ("SQLite", SourceKind.Sqlite)];
+        [("Text file (CSV)", SourceKind.Csv), ("Excel file", SourceKind.Excel), ("SQL Server", SourceKind.SqlServer), ("PostgreSQL", SourceKind.PostgreSql), ("SQLite", SourceKind.Sqlite), ("XAF application", SourceKind.Xaf)];
 
     public string Name { get; init; } = "";
     public SourceKind Kind { get; init; } = SourceKind.Csv;
@@ -28,15 +28,24 @@ public sealed partial record MergeSource
     public string Sheet { get; init; } = "";
     public string ConnectionString { get; init; } = "";
     public string Query { get; init; } = "";
+    /// <summary>Of an XAF application, as are the next four.</summary>
+    public string Address { get; init; } = "";
+    public string UserName { get; init; } = "";
+    public string Password { get; init; } = "";
+    public string Entity { get; init; } = "";
+    /// <summary>In OData, see <see cref="XafApi.ReadAsync"/>.</summary>
+    public string Filter { get; init; } = "";
 
     [JsonIgnore] public bool IsFile => Kind is SourceKind.Csv or SourceKind.Excel;
-    [JsonIgnore] public bool IsEmpty => string.IsNullOrWhiteSpace(Name + FilePath + ConnectionString + Query);
+    /// <summary>It understands SQL.</summary>
+    [JsonIgnore] public bool IsDatabase => Kind is SourceKind.SqlServer or SourceKind.PostgreSql or SourceKind.Sqlite;
+    [JsonIgnore] public bool IsEmpty => string.IsNullOrWhiteSpace(Name + FilePath + ConnectionString + Query + Address + UserName + Password + Entity + Filter);
 
-    /// <summary>The same source with a name: its own, or else that of the file or the kind of database, with a number when it is taken.</summary>
+    /// <summary>The same source with a name: its own, or else that of the file, the entity or the kind of database, with a number when it is taken.</summary>
     public MergeSource Named(IEnumerable<string> taken)
     {
         if (!string.IsNullOrWhiteSpace(Name)) return this;
-        var name = IsFile ? Path.GetFileNameWithoutExtension(FilePath).Trim() : "";
+        var name = IsFile ? Path.GetFileNameWithoutExtension(FilePath).Trim() : Kind == SourceKind.Xaf ? Entity : "";
         if (name.Length == 0) name = Kinds.First(k => k.Kind == Kind).Name;
         var unique = name;
         for (var n = 2; taken.Contains(unique, StringComparer.OrdinalIgnoreCase); n++) unique = $"{name} {n}";
@@ -49,8 +58,13 @@ public sealed partial record MergeSource
         {
             SourceKind.Csv => await Task.Run(() => ReadCsv(limit, cancellation), cancellation),
             SourceKind.Excel => await Task.Run(() => ExcelFile.Read(FilePath, Sheet, HasHeader, limit, cancellation), cancellation),
+            SourceKind.Xaf => await Task.Run(async () => { using var xaf = new XafApi(Address, UserName, Password); return await xaf.ReadAsync(Entity, Filter, limit, cancellation); }, cancellation),
             _ => await Task.Run(() => QueryAsync(limit, cancellation), cancellation)
         };
+
+    /// <summary>What an XAF application has to read. Signs in.</summary>
+    public Task<List<string>> EntitiesAsync(CancellationToken cancellation = default) =>
+        Task.Run(async () => { using var xaf = new XafApi(Address, UserName, Password); return await xaf.EntitiesAsync(cancellation); }, cancellation);
 
     // ---------------------------------------------------------------- CSV
 

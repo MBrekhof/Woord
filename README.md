@@ -25,7 +25,8 @@ WinForms and DevExpress 26.2.
   own such as Ollama or LM Studio.
 - **MCP servers.** Give the chat extra tools to look things up outside the document. Woord shows what a tool is about to send
   and asks first.
-- **Data.** Keep a list of sources on the **Data** page: CSV files, sheets of Excel files, and queries on SQL Server, PostgreSQL or SQLite.
+- **Data.** Keep a list of sources on the **Data** page: CSV files, sheets of Excel files, queries on SQL Server, PostgreSQL or SQLite, and the
+  entities of an [XAF application](#data-from-an-xaf-application).
   Choose one to use its records in a mail merge or a chart, put them in the document as a table, or save them as an Excel file.
 - **Mail merge.** Browse through the letters with the records of a source filled in. The result is one Word document or PDF, or a file
   per record.
@@ -76,7 +77,7 @@ values of that one record in it.)
 For pictures, choose **Image Model** on the same page and fill in a key of Google, OpenAI or xAI. The provider charges for every picture.
 The chat writes the description, and nothing goes to the provider of the image model before you press Make.
 
-Woord keeps its settings in `%APPDATA%\Woord\settings.json`. API keys and database connection strings are in there as plain
+Woord keeps its settings in `%APPDATA%\Woord\settings.json`. API keys, database connection strings and the passwords of XAF applications are in there as plain
 text, so do not share that file.
 
 ## Macros
@@ -97,6 +98,21 @@ them page numbers, tidying up spaces, marking words and filling in a template.
 A macro can do everything that you can do on your computer, so read one that you did not write before you run it. Macros are
 files in `%APPDATA%\Woord\Macros`, never part of a document. The window to write them in needs the WebView2 Runtime, which comes
 with Windows 11.
+
+## Data from an XAF application
+
+Woord reads the records of an application made with DevExpress XAF when that has the
+[Web API Service](https://docs.devexpress.com/eXpressAppFramework/403394/backend-web-api-service) with a login by user name and password (JWT). Under **Sources** on the
+**Data** page choose *XAF application*, fill in the address and your login, and open the list of entities. You get what you may see in the application itself.
+
+The filter is OData, for example `City eq 'Delft'`. Or give all the options, to choose the fields or to get those of a reference too:
+
+```
+$filter=Birthday gt 1980-01-01T00:00:00Z&$select=FullName,Birthday&$expand=Department($select=Title)&$orderby=FullName
+```
+
+The title of the department is then in the field `Department Title`. Of a list, such as the tasks of an employee, you get how many there are. Dates and times are as the
+application shows them. Use `$select` to leave out a field that holds a picture or a file as text.
 
 ## After a crash
 
