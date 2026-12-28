@@ -204,4 +204,20 @@ candidates are in `docs/icons`. The splash screen shows only when no other Woord
 as the window is visible, not at `Shown`: there the window can ask something, and the question would be behind it. It lives in a thread of its own and is
 in `Application.OpenForms`, so never look for the window with `OpenForms[0]`. It costs 0.4 s: the window comes after 2.9 s instead of 2.5 s.
 
+**D18. Photos from the web.** *Web Photo* on the Insert page searches Openverse; the user picks a photo, and Woord puts it in the document with a credit line
+that links to its page and its licence.
+
+- *What goes out.* The words in the box when the user presses Search, to api.openverse.org. The thumbnails come from there too. The site of a photo is asked only for the
+  photo that the user inserts, and only over https, also after a redirect. No cookies; the program calls itself `WordProcessor/1.0`, not Woord. The chat has
+  no part in it: its instructions only tell it to point the user to the button.
+- *The limits.* Without a key Openverse allows 10 searches a day from one internet connection, and *More* is one too. So an error never empties the window, and the place in the
+  document is checked before it opens. A free key needs a name and an e-mail address; Woord does not use one.
+- *The licence.* Only photos that may be used commercially and changed. The credit line follows what Creative Commons asks: title, creator, licence, links, and
+  *resized* when Woord made the photo smaller. Openverse wants to be named in the window, with the words that it does not endorse the program.
+- *The photo.* At most 40 MB and 100 million pixels, looked at before it is unpacked. A JPEG of at most 2,400 pixels that is upright stays as it is; everything else
+  is drawn again as a JPEG, because Word and GDI+ do not agree about EXIF, CMYK and transparency. The colour profile goes along: GDI+ would turn the colours into those of the screen.
+- *In the document.* As text and hyperlinks, never as HTML or Markdown: titles are written by anyone. `Hyperlinks.Create` gives back the last link of the document,
+  not the new one.
+- *Known.* Openverse often has no thumbnail for a photo of Wikimedia; the window says *No preview* then.
+
 Order: D6/D7 PDF, D5 mail merge, D1/D2 AI, D3 chat, D4 MCP, D8 Excel.

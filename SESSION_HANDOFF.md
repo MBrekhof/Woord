@@ -1,6 +1,6 @@
 # Session handoff, 2026-12-28
 
-Everything is on `master` and pushed; no card is in progress. All 513 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
+Everything is on `master` and pushed; no card is in progress. All 537 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
 are merged and hold nothing extra. `Woord/Properties/` (a ClickOnce publish profile of Visual Studio) is not in git, and not needed since INST-001.
 
 Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card that changes the app, `install.ps1` upgrades it; Woord has to be closed.
@@ -13,11 +13,6 @@ Martin approved these cards on 2026-12-27; the details are on the board. The ord
 
 **DOC-003**, screenshots in the README, asked by Martin: the chart is in. The picture waits for a document of Martin with an AI picture in it, at
 `docs/images/ai-picture.docx` (not to be committed).
-
-IMG-002 can go anywhere in between:
-
-- **IMG-002**, a search window for outside photos from Openverse, with a credit line. Read the official terms of Openverse first. The chat
-  still never loads a picture from the web by itself (D3). No design yet.
 
 ## Built
 
@@ -46,6 +41,7 @@ IMG-002 can go anywhere in between:
 | AI-005 | the commit "AI-005: Edits of the chat as tracked changes" | *Track Edits* on the AI page: every edit of the chat can be accepted or rejected |
 | APP-001 | the commit "APP-001: An icon and a splash screen" | Icon C for now; the splash screen only when no other Woord is open |
 | XLS-003 | the commit "XLS-003: Excel files as a source, and records as a workbook" | A sheet as source for the mail merge, charts and *As Table*; *As Workbook* on the Data page |
+| IMG-002 | the commit "IMG-002: Photos from the web, with their credit line" | *Web Photo* on the Insert page, from Openverse |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.
@@ -91,6 +87,10 @@ message by mistake; the commit after it has the right text.
   so a letter shows 0.15 for 15%; the value of merged cells counts for every record below; one more DevExpress package, of the same licence. Text that
   looks like a number (all of a CSV) stays text in the workbook. The workbooks were not opened in Excel itself, and the fixes after the second review
   were read by no reviewer; see `docs/reviews/2026-12-28-xls-003/round-2-implementation-decisions.md`.
+- For Martin: Openverse allows 10 searches a day without a key. A free key gives more, but asks for a name and an e-mail address. Claude proposes to go on without.
+- Photos, decided by Claude and open for a veto: only photos that may be used commercially and changed; always a credit line; no tool for the chat, which only points
+  to the button. Not tried: a CMYK photo. The fixes after the second review were read by no reviewer; see
+  `docs/reviews/2026-12-28-img-002/round-2-implementation-decisions.md`.
 - For Martin: which icon? `docs/icons/sheet.png` shows A to D; C is in now. For another one: copy its svg over `Woord/Woord.svg` and make `Woord.ico` of
   it (16 to 256 pixels). The smaller windows, such as Data sources, still have the default icon of .NET.
 - For Martin: may the two bugs of tracked changes (below) be reported to DevExpress?

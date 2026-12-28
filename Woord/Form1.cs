@@ -38,6 +38,7 @@ namespace Woord
             InitializeAi();
             InitializeMacros();
             InitializeData();
+            InitializePhotos();
             Autosave = new(this, siStatus, () => richEditControl.Modified, TakeSnapshot, seesChanges: true);
             InitializeRichEditControl();
             ribbonControl.SelectedPage = homeRibbonPage1;

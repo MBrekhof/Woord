@@ -153,7 +153,14 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
     Paragraph OwnParagraph(Paragraph paragraph, SubDocument? part = null)
     {
         var document = part ?? editor.Document;
-        if (!IsFree(document, paragraph) || paragraph.Range.Length > 1 && paragraph.LineSpacingType != ParagraphLineSpacing.Single)
+        if (paragraph.Range.Length == 1 && (paragraph.IsInList || paragraph.OutlineLevel > 0) && editor.Document.TrackChanges.Enabled)
+        {
+            // In front of the empty heading or list item, which stays: its format would not come back when the user rejects.
+            var start = paragraph.Range.Start.ToInt();
+            document.InsertText(document.CreatePosition(start), "\r\n");
+            paragraph = document.Paragraphs.Get(document.CreatePosition(start));
+        }
+        else if (!IsFree(document, paragraph) || paragraph.Range.Length > 1 && paragraph.LineSpacingType != ParagraphLineSpacing.Single)
         {
             var end = paragraph.Range.End.ToInt() - 1;
             document.InsertText(document.CreatePosition(end), "\r\n");

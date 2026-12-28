@@ -16,6 +16,8 @@ WinForms and DevExpress 26.2.
 
 - **AI images.** "Put a picture of a harbour at dawn under the first heading." You read and correct the description, have the picture
   made, and insert it or have another one made. This needs an image model of Google, OpenAI or xAI.
+- **Photos from the web.** **Web Photo** on the **Insert** page searches Openverse for photos with a licence that also allows use at work. The photo comes with
+  a line that names its maker and licence. Openverse allows 10 searches a day.
 - **Your choice of model.** OpenAI, Anthropic, Google, Mistral, DeepSeek, Groq, xAI, Cohere, OpenRouter, or a server of your
   own such as Ollama or LM Studio.
 - **MCP servers.** Give the chat extra tools to look things up outside the document. Woord shows what a tool is about to send
