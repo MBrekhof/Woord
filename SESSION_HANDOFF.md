@@ -9,9 +9,8 @@ Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card 
 
 Martin approved these cards on 2026-12-27; the details are on the board. The order is a proposal of Claude, one card per session:
 
-1. **APP-001**, an app icon (Claude draws a few, Martin chooses) and a splash screen, only when no other Woord is open.
-2. **XLS-003**, an Excel sheet as source and a query result as workbook.
-3. **DATA-002**, the chat writes a query and the user runs it.
+1. **XLS-003**, an Excel sheet as source and a query result as workbook.
+2. **DATA-002**, the chat writes a query and the user runs it.
 
 **DOC-003**, screenshots of a chart and of images in the README, asked by Martin.
 
@@ -45,6 +44,7 @@ IMG-002 can go anywhere in between:
 | PDF-003 | the commit "PDF-003: Save As PDF makes a copy" | The Word window goes on with the document, says so when it has unsaved changes, and stays open on closing |
 | DATA-001 | the commit "DATA-001: A Data page with named sources" | A list of sources for the mail merge, the charts and *As Table* |
 | AI-005 | the commit "AI-005: Edits of the chat as tracked changes" | *Track Edits* on the AI page: every edit of the chat can be accepted or rejected |
+| APP-001 | the commit "APP-001: An icon and a splash screen" | Icon C for now; the splash screen only when no other Woord is open |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.
@@ -86,6 +86,8 @@ message by mistake; the commit after it has the right text.
   or *As Table*; the author is *Woord AI*; a change of formatting is never tracked; the view stays as it is, so removed text shows only with All Markup on
   the Review page; in a few places an empty line stays after Accept (D16). The fixes after the third review were read by no reviewer, but tried with
   315 random edits; see `docs/reviews/2026-12-28-ai-005/round-3-fixes-decisions.md`. Not tried with a real model.
+- For Martin: which icon? `docs/icons/sheet.png` shows A to D; C is in now. For another one: copy its svg over `Woord/Woord.svg` and make `Woord.ico` of
+  it (16 to 256 pixels). The smaller windows, such as Data sources, still have the default icon of .NET.
 - For Martin: may the two bugs of tracked changes (below) be reported to DevExpress?
 
 ## Good to know
@@ -122,7 +124,7 @@ message by mistake; the commit after it has the right text.
 - `Woord.Tests.exe --resave <from> <to>` opens and saves a file with the real `Form1`, in a process of its own.
 - The tests can run in three parts at the same time after one build (`dotnet test --no-build --filter`): Chart, Macro, the rest.
   That takes half a minute. Use `FullyQualifiedName~`; `Name~` finds nothing.
-- `docs/design.md` has the decisions (D1 to D16) as built.
+- `docs/design.md` has the decisions (D1 to D17) as built.
 - `Woord.exe <file>` opens a document or a workbook, `Woord.exe /sheet` an empty workbook.
 - The AI client can be registered once per process, so a test process can have only one `Form1` or `SheetForm`.
 - `EditorLocks` reads an internal member of DevExpress to repair the editor after a macro that breaks off; the tests

@@ -8,6 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ForceDesignerDpiUnaware>true</ForceDesignerDpiUnaware>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>Woord.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -35,6 +36,12 @@
     <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.2" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <PackageReference Include="Npgsql" Version="10.0.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The same drawing twice: the windows take the first, the splash screen the second. The other candidates are in docs/icons. -->
+    <EmbeddedResource Include="Woord.ico" LogicalName="Woord.ico" />
+    <EmbeddedResource Include="Woord.svg" LogicalName="Woord.svg" />
   </ItemGroup>
 
   <ItemGroup>

@@ -193,4 +193,9 @@ document ends: tracking is saved in the document.
   itself is a tracked insertion. There an empty line stays.
 - *Not covered.* The commands in the context menu, macros, and *As Table*: the user starts those.
 
+**D17. Icon and splash screen.** `Woord.ico` is the icon of the program and of both windows, `Woord.svg` the same drawing for the splash screen; the other
+candidates are in `docs/icons`. The splash screen shows only when no other Woord is open, because every window is a process of its own. It closes as soon
+as the window is visible, not at `Shown`: there the window can ask something, and the question would be behind it. It lives in a thread of its own and is
+in `Application.OpenForms`, so never look for the window with `OpenForms[0]`. It costs 0.4 s: the window comes after 2.9 s instead of 2.5 s.
+
 Order: D6/D7 PDF, D5 mail merge, D1/D2 AI, D3 chat, D4 MCP, D8 Excel.
