@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using System.Text;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
@@ -11,9 +12,13 @@ namespace Woord.MailMerge;
 
 public enum SourceKind { Csv, SqlServer, PostgreSql, Sqlite }
 
-/// <summary>Where the records of a mail merge come from. Remembered in the settings.</summary>
+/// <summary>Where records come from, for a mail merge, a chart or a table. Remembered in the settings.</summary>
 public sealed partial record MergeSource
 {
+    internal static readonly (string Name, SourceKind Kind)[] Kinds =
+        [("Text file (CSV)", SourceKind.Csv), ("SQL Server", SourceKind.SqlServer), ("PostgreSQL", SourceKind.PostgreSql), ("SQLite", SourceKind.Sqlite)];
+
+    public string Name { get; init; } = "";
     public SourceKind Kind { get; init; } = SourceKind.Csv;
     public string FilePath { get; init; } = "";
     /// <summary>Null: find out which one the file uses.</summary>
@@ -21,6 +26,19 @@ public sealed partial record MergeSource
     public bool HasHeader { get; init; } = true;
     public string ConnectionString { get; init; } = "";
     public string Query { get; init; } = "";
+
+    [JsonIgnore] public bool IsEmpty => string.IsNullOrWhiteSpace(Name + FilePath + ConnectionString + Query);
+
+    /// <summary>The same source with a name: its own, or else that of the file or the kind of database, with a number when it is taken.</summary>
+    public MergeSource Named(IEnumerable<string> taken)
+    {
+        if (!string.IsNullOrWhiteSpace(Name)) return this;
+        var name = Kind == SourceKind.Csv ? Path.GetFileNameWithoutExtension(FilePath).Trim() : "";
+        if (name.Length == 0) name = Kinds.First(k => k.Kind == Kind).Name;
+        var unique = name;
+        for (var n = 2; taken.Contains(unique, StringComparer.OrdinalIgnoreCase); n++) unique = $"{name} {n}";
+        return this with { Name = unique };
+    }
 
     /// <summary>Reads the records, at most <paramref name="limit"/> of them (for a preview).</summary>
     public async Task<DataTable> LoadAsync(int limit = int.MaxValue, CancellationToken cancellation = default) =>

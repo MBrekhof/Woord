@@ -22,6 +22,7 @@ public sealed class AutosaveTests : IDisposable
     [InlineData("macro")]
     [InlineData("sheet")]
     [InlineData("recover")]
+    [InlineData("data")] // not about copies: DataTests in the real window
     public async Task A_window_keeps_a_copy_of_unsaved_work(string window)
     {
         using var other = Process.Start(new ProcessStartInfo(Path.ChangeExtension(typeof(AutosaveTests).Assembly.Location, ".exe"), ["--autosave", window, folder]) { RedirectStandardError = true })!;
@@ -52,6 +53,7 @@ public sealed class AutosaveTests : IDisposable
             Assert.IsType<WindowsFormsSynchronizationContext>(SynchronizationContext.Current);
             if (window == "word") Word(folder);
             else if (window == "macro") Macro();
+            else if (window == "data") DataTests.InForm1(folder);
             else Sheet(folder);
             Application.ExitThread();
         };
@@ -98,7 +100,7 @@ public sealed class AutosaveTests : IDisposable
     }
 
     /// <summary>Answers every message that comes up, and returns what they said.</summary>
-    static List<string> Answer(DialogResult answer, Action action)
+    internal static List<string> Answer(DialogResult answer, Action action)
     {
         List<string> said = [];
         Form? last = null;

@@ -178,13 +178,14 @@ foreach (var section in Document.Sections)
 ### A table of the mail merge data
 
 ```csharp
-// Choose the data first, on the Mail Merge page.
+// Choose the data first, on the Data page.
 if (Records == null || Records.Rows.Count == 0)
 {
-    Print("Choose the mail merge data first.");
+    Print("Choose the data first.");
     return;
 }
 var table = Document.Tables.Create(Document.Range.End, Records.Rows.Count + 1, Records.Columns.Count);
+table.BeginUpdate(); // without this a table of 100 rows takes several seconds
 for (var column = 0; column < Records.Columns.Count; column++)
 {
     var title = Document.InsertText(table[0, column].Range.Start, Records.Columns[column].ColumnName);
@@ -195,6 +196,7 @@ for (var column = 0; column < Records.Columns.Count; column++)
     for (var row = 0; row < Records.Rows.Count; row++)
         Document.InsertText(table[row + 1, column].Range.Start, $"{Records.Rows[row][column]}");
 }
+table.EndUpdate();
 ```
 
 ### Fill in a template

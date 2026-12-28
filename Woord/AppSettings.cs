@@ -14,7 +14,11 @@ public sealed class AppSettings
     public string Skin { get; set; } = "";
     public string SkinPalette { get; set; } = "";
 
-    public MergeSource MergeSource { get; set; } = new();
+    public List<MergeSource> DataSources { get; set; } = [];
+    /// <summary>The name of the source that was used last.</summary>
+    public string ActiveDataSource { get; set; } = "";
+    /// <summary>The only source, from before there was a list. Still read, never written.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public MergeSource? MergeSource { get; set; }
     public string MergeFilePattern { get; set; } = "";
 
     public List<AiProfile> AiProfiles { get; set; } = [];
@@ -50,7 +54,12 @@ public sealed class AppSettings
         try
         {
             if (!File.Exists(path)) return new();
-            try { return JsonSerializer.Deserialize<AppSettings>(ReadPatiently(path), Json) ?? new(); }
+            try
+            {
+                var settings = JsonSerializer.Deserialize<AppSettings>(ReadPatiently(path), Json) ?? new();
+                settings.TakeOver();
+                return settings;
+            }
             catch (JsonException)
             {
                 // Keep what the user had: the next Save would overwrite it.
@@ -62,6 +71,16 @@ public sealed class AppSettings
         {
             return new() { Unread = true, Problem = $"The settings could not be read. {e.Message}" };
         }
+    }
+
+    void TakeOver()
+    {
+        if (MergeSource is { IsEmpty: false } old)
+        {
+            DataSources.Add(old = old.Named(DataSources.Select(s => s.Name)));
+            if (ActiveDataSource.Length == 0) ActiveDataSource = old.Name;
+        }
+        MergeSource = null;
     }
 
     /// <summary>A virus scanner or a backup can hold the file for a moment.</summary>

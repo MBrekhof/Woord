@@ -388,11 +388,12 @@ public sealed class MailMergeTests : IDisposable
     public void Settings_survive_a_round_trip_and_a_damaged_file_is_kept()
     {
         var path = Path.Combine(folder, "settings.json");
-        new AppSettings { MergeSource = new() { Kind = SourceKind.PostgreSql, ConnectionString = "Host=x", Delimiter = '\t' } }.Save(path);
-        Assert.Equal(new MergeSource { Kind = SourceKind.PostgreSql, ConnectionString = "Host=x", Delimiter = '\t' }, AppSettings.Load(path).MergeSource);
+        MergeSource source = new() { Name = "Mine", Kind = SourceKind.PostgreSql, ConnectionString = "Host=x", Delimiter = '\t' };
+        new AppSettings { DataSources = [source] }.Save(path);
+        Assert.Equal([source], AppSettings.Load(path).DataSources);
 
         File.WriteAllText(path, "{ not json");
-        Assert.Equal(new MergeSource(), AppSettings.Load(path).MergeSource);
+        Assert.Empty(AppSettings.Load(path).DataSources);
         Assert.Equal("{ not json", File.ReadAllText(path + ".damaged"));
     }
 }

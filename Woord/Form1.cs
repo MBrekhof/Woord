@@ -37,6 +37,7 @@ namespace Woord
             InitializeMailMerge();
             InitializeAi();
             InitializeMacros();
+            InitializeData();
             Autosave = new(this, siStatus, () => richEditControl.Modified, TakeSnapshot, seesChanges: true);
             InitializeRichEditControl();
             ribbonControl.SelectedPage = homeRibbonPage1;

@@ -6,43 +6,47 @@ using DevExpress.XtraGrid.Views.Grid;
 
 namespace Woord.MailMerge;
 
-/// <summary>Chooses the records for a mail merge: a text file or a database query, with a preview.</summary>
+/// <summary>The sources Woord can read records from, each a text file or a database query, with a preview.</summary>
 public sealed class DataSourceForm : XtraForm
 {
     const int PreviewRows = 100;
 
+    readonly ListBoxControl list = new() { Dock = DockStyle.Fill };
+    readonly SimpleButton add = new() { Text = "Add" }, remove = new() { Text = "Remove" };
+    readonly TextEdit name = new();
     readonly ComboBoxEdit kind = new(), delimiter = new(), tables = new();
     readonly ButtonEdit file = new();
     readonly CheckEdit header = new() { Text = "The first line has the column names" };
     readonly MemoEdit connection = new(), query = new();
     readonly SimpleButton connect = new() { Text = "Connect" }, preview = new() { Text = "Preview" };
-    readonly SimpleButton ok = new() { Text = "Use this data" }, cancel = new() { Text = "Cancel", DialogResult = DialogResult.Cancel };
+    readonly SimpleButton ok = new() { Text = "Use this data" }, save = new() { Text = "Save" }, cancel = new() { Text = "Cancel", DialogResult = DialogResult.Cancel };
     readonly GridControl grid = new();
     readonly LabelControl status = new() { AutoSizeMode = LabelAutoSizeMode.None, AutoEllipsis = true };
-    readonly TableLayoutPanel csvPanel = Rows(), databasePanel = Rows();
+    readonly TableLayoutPanel top = Rows(), csvPanel = Rows(), databasePanel = Rows();
     readonly CancellationTokenSource closing = new();
-    bool busy;
+    bool busy, showing;
 
-    static readonly (string Name, SourceKind Kind)[] Kinds =
-        [("Text file (CSV)", SourceKind.Csv), ("SQL Server", SourceKind.SqlServer), ("PostgreSQL", SourceKind.PostgreSql), ("SQLite", SourceKind.Sqlite)];
     static readonly (string Name, char? Value)[] Delimiters =
         [("Find out", null), ("Semicolon  ;", ';'), ("Comma  ,", ','), ("Tab", '\t'), ("Vertical bar  |", '|')];
 
-    /// <summary>The choice and its records, after OK.</summary>
-    public MergeSource Source { get; private set; }
-    public DataTable Records { get; private set; } = new();
+    public List<MergeSource> Sources { get; }
+    /// <summary>The records of <see cref="Source"/>, after Use this data; null after Save.</summary>
+    public DataTable? Records { get; private set; }
+    public MergeSource? Source { get; private set; }
 
-    public DataSourceForm(MergeSource source)
+    MergeSource? Current => list.SelectedIndex >= 0 ? Sources[list.SelectedIndex] : null;
+
+    public DataSourceForm(IEnumerable<MergeSource> sources, string active)
     {
-        Source = source;
-        Text = "Mail merge data";
-        ClientSize = new Size(760, 620);
-        MinimumSize = new Size(560, 480);
+        Sources = [.. sources];
+        Text = "Data sources";
+        ClientSize = new Size(940, 620);
+        MinimumSize = new Size(760, 480);
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = MinimizeBox = MaximizeBox = false;
 
         foreach (var box in new[] { kind, delimiter, tables }) box.Properties.TextEditStyle = TextEditStyles.DisableTextEditor;
-        kind.Properties.Items.AddRange(Kinds.Select(k => k.Name).ToArray());
+        kind.Properties.Items.AddRange(MergeSource.Kinds.Select(k => k.Name).ToArray());
         delimiter.Properties.Items.AddRange(Delimiters.Select(d => d.Name).ToArray());
         file.Properties.NullValuePrompt = "Choose a .csv or .txt file";
         connection.Height = 52;
@@ -56,10 +60,12 @@ public sealed class DataSourceForm : XtraForm
         Add(databasePanel, "Table", tables);
         Add(databasePanel, "Query", query);
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 6 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 2, RowCount = 6 };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 220));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         foreach (var style in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize })
             layout.RowStyles.Add(new RowStyle(style, 100));
-        var top = Rows();
+        Add(top, "Name", name);
         Add(top, "Data from", kind);
         var view = new GridView(grid) { OptionsBehavior = { Editable = false }, OptionsView = { ShowGroupPanel = false, ColumnAutoWidth = false } };
         grid.MainView = view;
@@ -71,53 +77,65 @@ public sealed class DataSourceForm : XtraForm
         previewRow.Controls.Add(preview, 0, 0);
         previewRow.Controls.Add(status, 1, 0);
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 6, 0, 0) };
-        foreach (var b in new[] { ok, cancel, preview, connect }) b.MinimumSize = new Size(100, 26);
-        buttons.Controls.Add(cancel);
-        buttons.Controls.Add(ok);
+        foreach (var b in new[] { ok, save, cancel, preview, connect, add, remove }) b.MinimumSize = new Size(100, 26);
+        buttons.Controls.AddRange([cancel, save, ok]);
+        var listButtons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
+        listButtons.Controls.AddRange([add, remove]);
         // A row of its own for each: a hidden panel would otherwise let the next ones move up.
-        foreach (var (row, control) in new Control[] { top, csvPanel, databasePanel, previewRow, grid, buttons }.Index()) layout.Controls.Add(control, 0, row);
+        foreach (var (row, control) in new Control[] { top, csvPanel, databasePanel, previewRow, grid, buttons }.Index())
+        {
+            control.Margin = control.Margin with { Left = 12 };
+            layout.Controls.Add(control, 1, row);
+        }
+        layout.Controls.Add(list, 0, 0);
+        layout.SetRowSpan(list, 5);
+        layout.Controls.Add(listButtons, 0, 5);
         Controls.Add(layout);
         // Only now: this scales what is on the form at this moment.
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96, 96);
-        AcceptButton = ok;
-        CancelButton = cancel;
+        CancelButton = cancel; // no AcceptButton: Enter after typing a name would run a query
 
-        kind.SelectedIndex = Array.FindIndex(Kinds, k => k.Kind == source.Kind);
-        file.Text = source.FilePath;
-        delimiter.SelectedIndex = Math.Max(0, Array.FindIndex(Delimiters, d => d.Value == source.Delimiter));
-        header.Checked = source.HasHeader;
-        connection.Text = source.ConnectionString;
-        query.Text = source.Query;
-        ShowKind();
-
-        kind.SelectedIndexChanged += (_, _) => { tables.Properties.Items.Clear(); tables.Text = ""; ShowKind(); };
+        list.SelectedIndexChanged += (_, _) => ShowCurrent();
+        add.Click += (_, _) => Add();
+        remove.Click += (_, _) => Remove();
+        kind.SelectedIndexChanged += (_, _) => { if (!showing) ShowKind(); };
+        foreach (var edit in new BaseEdit[] { name, kind, file, delimiter, header, connection, query }) edit.EditValueChanged += (_, _) => Store();
         file.ButtonClick += (_, _) => Browse();
         connect.Click += async (_, _) => await Run("Connecting...", async cancellation =>
         {
             var names = await Choice().TablesAsync(cancellation);
+            cancellation.ThrowIfCancellationRequested();
             tables.Properties.Items.Clear();
             tables.Properties.Items.AddRange(names);
             return $"Connected, {names.Count} tables and views.";
         });
         tables.SelectedIndexChanged += async (_, _) =>
         {
-            if (tables.SelectedIndex < 0) return;
+            if (showing || tables.SelectedIndex < 0) return;
             query.Text = $"SELECT * FROM {tables.Text}";
             await Preview();
         };
         preview.Click += async (_, _) => await Preview();
-        delimiter.SelectedIndexChanged += async (_, _) => { if (file.Text.Length > 0) await Preview(); };
-        header.CheckedChanged += async (_, _) => { if (file.Text.Length > 0) await Preview(); };
-        ok.Click += async (_, _) => await Run("Reading all records...", async cancellation =>
+        delimiter.SelectedIndexChanged += async (_, _) => { if (!showing && file.Text.Length > 0) await Preview(); };
+        header.CheckedChanged += async (_, _) => { if (!showing && file.Text.Length > 0) await Preview(); };
+        ok.Click += async (_, _) =>
         {
-            var choice = Choice();
-            var records = await choice.LoadAsync(cancellation: cancellation);
-            if (records.Rows.Count == 0) return "There are no records in this data.";
-            (Source, Records) = (choice, records);
-            DialogResult = DialogResult.OK;
-            return "";
-        });
+            if (!Accept(keepCurrent: true) || Current is not { } choice) return;
+            await Run("Reading all records...", async cancellation =>
+            {
+                var records = await choice.LoadAsync(cancellation: cancellation);
+                cancellation.ThrowIfCancellationRequested(); // closed in the meantime
+                if (records.Rows.Count == 0) return "There are no records in this data.";
+                (Source, Records) = (choice, records);
+                DialogResult = DialogResult.OK;
+                return "";
+            });
+        };
+        save.Click += (_, _) => { if (Accept(keepCurrent: false)) DialogResult = DialogResult.OK; };
+
+        ShowList(Math.Max(0, Sources.FindIndex(s => s.Name == active)));
+        if (Sources.Count == 0) Add();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -126,9 +144,92 @@ public sealed class DataSourceForm : XtraForm
         if (!e.Cancel) closing.Cancel();
     }
 
+    void ShowList(int select)
+    {
+        showing = true;
+        list.Items.Clear();
+        for (var i = 0; i < Sources.Count; i++) list.Items.Add(NameOf(i));
+        list.SelectedIndex = Math.Min(select, Sources.Count - 1);
+        showing = false;
+        ShowCurrent();
+    }
+
+    /// <summary>With the name that it gets when the user gives none.</summary>
+    string NameOf(int index) => Sources[index].Named(Sources.Where((_, i) => i != index).Select(s => s.Name)).Name;
+
+    void ShowCurrent()
+    {
+        if (showing) return;
+        showing = true;
+        var source = Current ?? new();
+        name.Text = source.Name;
+        kind.SelectedIndex = Array.FindIndex(MergeSource.Kinds, k => k.Kind == source.Kind);
+        file.Text = source.FilePath;
+        delimiter.SelectedIndex = Math.Max(0, Array.FindIndex(Delimiters, d => d.Value == source.Delimiter));
+        header.Checked = source.HasHeader;
+        connection.Text = source.ConnectionString;
+        query.Text = source.Query;
+        ShowKind();
+        showing = false;
+        SetEnabled(true);
+        ShowProposal();
+    }
+
+    void ShowProposal() => name.Properties.NullValuePrompt = Current == null ? "" : NameOf(list.SelectedIndex);
+
+    void Store()
+    {
+        if (showing || Current == null) return;
+        Sources[list.SelectedIndex] = Choice();
+        list.Items[list.SelectedIndex] = NameOf(list.SelectedIndex);
+        ShowProposal();
+    }
+
+    void Add()
+    {
+        // The same connection is the likely one for a second query.
+        Sources.Add(Current is { } current ? new() { Kind = current.Kind, ConnectionString = current.ConnectionString } : new());
+        ShowList(Sources.Count - 1);
+        name.Focus();
+    }
+
+    void Remove()
+    {
+        if (Current == null) return;
+        var index = list.SelectedIndex;
+        Sources.RemoveAt(index);
+        ShowList(index);
+    }
+
+    /// <summary>Drops what was never filled in and gives every source its name. False when two have the same one.</summary>
+    bool Accept(bool keepCurrent)
+    {
+        // Only names that were typed: the others are made to differ.
+        bool Same(int i, int j) => Sources[i].Name.Trim() is { Length: > 0 } typed && typed.Equals(Sources[j].Name.Trim(), StringComparison.OrdinalIgnoreCase);
+        var twice = Enumerable.Range(0, Sources.Count).FirstOrDefault(i => Enumerable.Range(0, i).Any(j => Same(i, j)), -1);
+        if (twice >= 0)
+        {
+            ShowList(twice);
+            Tell($"There is already a source with the name {Sources[twice].Name}.", error: true);
+            name.Focus();
+            return false;
+        }
+        var current = list.SelectedIndex;
+        for (var i = Sources.Count - 1; i >= 0; i--)
+        {
+            if (!Sources[i].IsEmpty || keepCurrent && i == current) continue;
+            Sources.RemoveAt(i);
+            if (i < current) current--;
+        }
+        for (var i = 0; i < Sources.Count; i++) Sources[i] = Sources[i] with { Name = NameOf(i).Trim() };
+        ShowList(Math.Max(0, current));
+        return true;
+    }
+
     MergeSource Choice() => new()
     {
-        Kind = Kinds[kind.SelectedIndex].Kind,
+        Name = name.Text.Trim(),
+        Kind = MergeSource.Kinds[kind.SelectedIndex].Kind,
         FilePath = file.Text.Trim().Trim('"'),
         Delimiter = Delimiters[delimiter.SelectedIndex].Value,
         HasHeader = header.Checked,
@@ -138,7 +239,7 @@ public sealed class DataSourceForm : XtraForm
 
     void ShowKind()
     {
-        var choice = Kinds[kind.SelectedIndex].Kind;
+        var choice = MergeSource.Kinds[kind.SelectedIndex].Kind;
         csvPanel.Visible = choice == SourceKind.Csv;
         databasePanel.Visible = choice != SourceKind.Csv;
         connection.Properties.NullValuePrompt = choice switch
@@ -147,8 +248,17 @@ public sealed class DataSourceForm : XtraForm
             SourceKind.PostgreSql => "Host=myserver;Database=mydb;Username=me;Password=...",
             _ => @"C:\path\to\file.db"
         };
-        status.Text = "";
+        // Of the previous source.
+        tables.Properties.Items.Clear();
+        tables.Text = "";
         grid.DataSource = null;
+        Tell("");
+    }
+
+    void Tell(string text, bool error = false)
+    {
+        status.Text = status.ToolTip = text;
+        status.Appearance.ForeColor = error ? DevExpress.LookAndFeel.DXSkinColors.ForeColors.Critical : Color.Empty;
     }
 
     async void Browse()
@@ -163,6 +273,7 @@ public sealed class DataSourceForm : XtraForm
     {
         grid.DataSource = null; // not the old records next to a new error
         var records = await Choice().LoadAsync(PreviewRows, cancellation);
+        cancellation.ThrowIfCancellationRequested();
         ((GridView)grid.MainView).Columns.Clear();
         grid.DataSource = records;
         ((GridView)grid.MainView).BestFitColumns();
@@ -174,16 +285,14 @@ public sealed class DataSourceForm : XtraForm
     {
         if (busy) return;
         busy = true;
-        status.Text = doing;
-        status.Appearance.ForeColor = Color.Empty;
+        Tell(doing);
         var focused = ActiveControl;
         SetEnabled(false); // the choices too: a change while reading would not be in the preview
-        try { status.Text = await action(closing.Token); }
+        try { Tell(await action(closing.Token)); }
         catch (Exception e)
         {
             if (IsDisposed || closing.IsCancellationRequested) return;
-            status.Text = status.ToolTip = e.Message.ReplaceLineEndings(" ");
-            status.Appearance.ForeColor = DevExpress.LookAndFeel.DXSkinColors.ForeColors.Critical;
+            Tell(e.Message.ReplaceLineEndings(" "), error: true);
         }
         finally
         {
@@ -198,7 +307,8 @@ public sealed class DataSourceForm : XtraForm
 
     void SetEnabled(bool enabled)
     {
-        foreach (var control in new Control[] { ok, preview, kind, csvPanel, databasePanel }) control.Enabled = enabled;
+        foreach (var control in new Control[] { list, add, save }) control.Enabled = enabled;
+        foreach (var control in new Control[] { ok, preview, remove, top, csvPanel, databasePanel }) control.Enabled = enabled && Current != null;
     }
 
     static TableLayoutPanel Rows()

@@ -163,4 +163,18 @@ document is saved, or closed by a user who has answered the question about savin
 - *A recovered document* has no file name, so Save asks for one: the original is not overwritten unseen. A copy that cannot be opened stays.
 - *Not covered.* The last minute, and what is being typed in a cell.
 
+**D15. Data.** The settings hold a list of named sources (`DataSources`), each a CSV file or a connection with its query. A window has the records
+of one source loaded, and the mail merge, the charts, the macros and *As Table* all use those. The one source from before is taken over at loading.
+
+- *What the ribbon shows* is the source of the records in this window, not the one used last: records never stand under the name of another
+  source. A source that has been changed since shows as no choice.
+- *Reading* happens when the user chooses a source, never at the start. When it fails or finds nothing, the old records stay. When it
+  works, the chat stops, because it was busy with the old ones.
+- *As Table* gets a paragraph of its own, as a chart. `Document.Tables` looks at nothing, so the Table button of the editor is asked whether a table
+  is allowed there. Right after another table DevExpress would make one of the two. A table is filled between `BeginUpdate` and `EndUpdate` of the
+  table itself; without that 100 rows take 8 seconds. At most 1,000 rows and, for Word, 63 columns.
+- *Tracked changes.* Only the table counts as a change, not its formatting. `Document.TrackChanges.TrackFormatting` cannot be set in 26.2.3 (it
+  assigns its own old value), so the internal options of the model are used.
+- *Not covered.* Refreshing a table that is in a document (not wanted), and two windows that edit the list at the same time: the last one wins.
+
 Order: D6/D7 PDF, D5 mail merge, D1/D2 AI, D3 chat, D4 MCP, D8 Excel.

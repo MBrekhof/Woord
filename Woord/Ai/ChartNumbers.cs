@@ -155,13 +155,19 @@ public sealed partial record ChartNumbers(string[] Labels, ChartSeries[] Series)
         }
     }
 
+    /// <summary>Without a time when no date in the column has one.</summary>
+    public static string DateFormat(IEnumerable<object> cells)
+    {
+        var dates = cells.OfType<DateTime>().ToList();
+        return dates.All(d => d.TimeOfDay == default) ? "d" : dates.All(d => d.Second == 0) ? "g" : "G";
+    }
+
     /// <summary>What to print for every row, and what to sort it by: only when the whole column is numbers or dates.</summary>
     static (string Text, double Sort)[] LabelsOf(DataTable records, DataColumn column)
     {
         var cells = records.Rows.Cast<DataRow>().Select(r => r[column]).ToList();
         var culture = CultureInfo.CurrentCulture;
-        var dates = cells.OfType<DateTime>().ToList();
-        var format = dates.All(d => d.TimeOfDay == default) ? "d" : dates.All(d => d.Second == 0) ? "g" : "G";
+        var format = DateFormat(cells);
         double? Moment(object cell) => cell is DateTime date ? date.Ticks
             // Only with a full year, or age groups such as 1-5 and 6-10 would be dates as well.
             : cell is string text && Year().IsMatch(text) && DateTime.TryParse(text, culture, out var read) ? read.Ticks : null;

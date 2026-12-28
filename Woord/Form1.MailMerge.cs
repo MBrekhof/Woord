@@ -17,7 +17,7 @@ namespace Woord
 
         void InitializeMailMerge()
         {
-            var select = Button("Select Data", "dashboards/editdatasource;Svg", "Choose a CSV file or a database query", SelectMergeData);
+            var select = Button("Select Data", "dashboards/editdatasource;Svg", "Choose a CSV file or a database query", ShowDataSources);
             var first = Button("First", "arrows/doublefirst;Svg", "First record", () => ShowRecord(0));
             var previous = Button("Previous", "arrows/prev;Svg", "Previous record", () => ShowRecord(MergeOptions.ActiveRecord - 1));
             var next = Button("Next", "arrows/next;Svg", "Next record", () => ShowRecord(MergeOptions.ActiveRecord + 1));
@@ -50,17 +50,6 @@ namespace Woord
 
         RichEditMailMergeOptions MergeOptions => richEditControl.Options.MailMerge;
 
-        void SelectMergeData()
-        {
-            using var form = new DataSourceForm(settings.MergeSource);
-            if (form.ShowDialog(this) != DialogResult.OK) return;
-            SaveSettings(s => s.MergeSource = form.Source);
-            records = form.Records;
-            MergeOptions.DataSource = records;
-            ShowRecord(0);
-            siStatus.Caption = $"{records.Rows.Count} records, {records.Columns.Count} fields. Insert them with Insert Merge Field.";
-        }
-
         void ShowRecord(int index)
         {
             if (records == null) return;
@@ -75,8 +64,11 @@ namespace Woord
         void RefreshRecord()
         {
             if (records == null) return;
+            var modified = richEditControl.Modified;
             MergeOptions.ViewMergedData = false;
-            ShowRecord(MergeOptions.ActiveRecord);        }
+            ShowRecord(MergeOptions.ActiveRecord);
+            richEditControl.Modified = modified;
+        }
 
         void ShowMergeState()
         {

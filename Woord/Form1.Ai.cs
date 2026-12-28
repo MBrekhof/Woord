@@ -80,16 +80,17 @@ namespace Woord
         }
 
         /// <summary>A list is saved whole, so it has to start from what is on disk now: another window may have added to it.</summary>
-        bool ReloadSettings()
+        bool ReloadSettings(bool tell = true)
         {
             var now = AppSettings.Load();
             if (!now.Unread)
             {
                 settings = now;
                 ShowModels();
+                ShowSources();
                 return true;
             }
-            XtraMessageBox.Show(this, now.Problem, "Woord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (tell) XtraMessageBox.Show(this, now.Problem, "Woord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
 

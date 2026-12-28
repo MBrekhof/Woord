@@ -117,9 +117,9 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
     }
 
     /// <summary>An empty paragraph after this one, or this one when it is empty. Only within <see cref="Change"/>.</summary>
-    Paragraph OwnParagraph(Paragraph paragraph)
+    Paragraph OwnParagraph(Paragraph paragraph, SubDocument? part = null)
     {
-        var document = editor.Document;
+        var document = part ?? editor.Document;
         if (paragraph.Range.Length > 1)
         {
             var end = paragraph.Range.End.ToInt() - 1;
@@ -129,7 +129,7 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
         if (paragraph.IsInList) document.Paragraphs.RemoveNumberingFromParagraph(paragraph);
         if (paragraph.OutlineLevel > 0)
         {
-            paragraph.Style = document.ParagraphStyles[0]; // the one that all others come from
+            paragraph.Style = editor.Document.ParagraphStyles[0]; // the one that all others come from
             paragraph.OutlineLevel = 0;
         }
         paragraph.LineSpacingType = ParagraphLineSpacing.Single; // a fixed height would cut a chart or picture off
@@ -240,7 +240,7 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
         return "Inserted.";
     }
 
-    string ListMergeFields() => MergeFields() is { Count: > 0 } names ? string.Join("\n", names) : "No mail merge data has been chosen. The user can do that on the Mail Merge page, under Select Data.";
+    string ListMergeFields() => MergeFields() is { Count: > 0 } names ? string.Join("\n", names) : "No data has been chosen. The user can do that on the Data page.";
 
     /// <summary>The new text goes in first, inside the old, so that it takes over the formatting. True when the end of the paragraph was asked for but stayed.</summary>
     bool Replace(SubDocument document, DocumentRange range, string text)

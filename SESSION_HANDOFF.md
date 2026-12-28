@@ -1,6 +1,6 @@
 # Session handoff, 2026-12-28
 
-Everything is on `master` and pushed; no card is in progress. All 388 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
+Everything is on `master` and pushed; no card is in progress. All 405 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
 are merged and hold nothing extra. `Woord/Properties/` (a ClickOnce publish profile of Visual Studio) is not in git, and not needed since INST-001.
 
 Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card that changes the app, `install.ps1` upgrades it; Woord has to be closed.
@@ -10,9 +10,9 @@ Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card 
 Martin approved these cards on 2026-12-27; the details are on the board. The order is a proposal of Claude, one card per session:
 
 1. **APP-001**, an app icon (Claude draws a few, Martin chooses) and a splash screen, only when no other Woord is open.
-2. **DATA-001**, a Data tab with named connections; then **XLS-003**, an Excel sheet as source and a query result as workbook.
-3. **DATA-002**, the chat writes a query and the user runs it. Needs DATA-001.
-4. **AI-005**, AI edits as tracked changes.
+2. **AI-005**, AI edits as tracked changes.
+3. **XLS-003**, an Excel sheet as source and a query result as workbook.
+4. **DATA-002**, the chat writes a query and the user runs it.
 
 **DOC-003**, screenshots of a chart and of images in the README, asked by Martin.
 
@@ -44,6 +44,7 @@ IMG-002 can go anywhere in between:
 | XLS-002 | the commit "XLS-002: A save that fails halfway keeps the old file" | `SafeFile`: both windows, Export to PDF and the mail merge write beside the file and swap |
 | APP-002 | the commit "APP-002: Autosave" | Both windows keep a copy of unsaved work, renewed every minute, and offer it after a crash |
 | PDF-003 | the commit "PDF-003: Save As PDF makes a copy" | The Word window goes on with the document, says so when it has unsaved changes, and stays open on closing |
+| DATA-001 | the commit "DATA-001: A Data page with named sources" | A list of sources for the mail merge, the charts and *As Table* |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.
@@ -78,8 +79,17 @@ message by mistake; the commit after it has the right text.
 - Autosave, decided by Claude and open for a veto: a copy every minute, without a setting; workbooks as well; the window stands still while a
   large file is copied (0.3 s for 500 pages, up to 2 s for 50,000 rows). What changed after its last review is in
   `docs/reviews/2026-12-27-app-002/round-2-implementation-decisions.md`.
+- Data page, decided by Claude and open for a veto: a source is a connection with its query, not a connection by itself; records are read only when a
+  source is chosen, never at the start; the table goes after the paragraph of the cursor; at most 1,000 rows. The fixes after the last review (about
+  40 lines) were read by no reviewer; see `docs/reviews/2026-12-28-data-001/round-2-implementation-decisions.md`.
+- For Martin: may the bug of `TrackFormatting` (below) be reported to DevExpress?
 
 ## Good to know
+
+- DevExpress 26.2.3: `Document.TrackChanges.TrackFormatting` cannot be set; it assigns its own old value (`DocumentTrackChangesOptions.cs:77`).
+  `TrackingOf` in `DocumentTools.Table.cs` goes around it through an internal member; a test in `DataTests` fails when an upgrade changes that.
+- Tables: fill one between `BeginUpdate` and `EndUpdate` of the table itself, or 100 rows take 8 seconds. `Tables.Create` right after another table makes
+  one table of the two, and looks at no protection.
 
 - Charts: `OfficeCharts.Instance.ActivateWinFormsCharts()` has to run before an editor is created, or DevExpress drops the charts of a
   document without a word. `Form1` does it; a new way to start Woord has to do it too.
@@ -102,7 +112,7 @@ message by mistake; the commit after it has the right text.
 - `Woord.Tests.exe --resave <from> <to>` opens and saves a file with the real `Form1`, in a process of its own.
 - The tests can run in three parts at the same time after one build (`dotnet test --no-build --filter`): Chart, Macro, the rest.
   That takes half a minute. Use `FullyQualifiedName~`; `Name~` finds nothing.
-- `docs/design.md` has the decisions (D1 to D14) as built.
+- `docs/design.md` has the decisions (D1 to D15) as built.
 - `Woord.exe <file>` opens a document or a workbook, `Woord.exe /sheet` an empty workbook.
 - The AI client can be registered once per process, so a test process can have only one `Form1` or `SheetForm`.
 - `EditorLocks` reads an internal member of DevExpress to repair the editor after a macro that breaks off; the tests

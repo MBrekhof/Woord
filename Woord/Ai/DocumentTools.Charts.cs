@@ -51,7 +51,7 @@ public sealed partial class DocumentTools
         [Description("Put it at the end of the document")] bool at_end = false,
         [Description("Number of an existing chart that gets these numbers and stays where it is. 0 for a new chart.")] int instead_of = 0) => Chart(() =>
     {
-        var table = records() ?? throw new ChartException("No data has been chosen. The user can do that on the Mail Merge page, under Select Data.");
+        var table = records() ?? throw new ChartException("No data has been chosen. The user can do that on the Data page.");
         var kind = Kind(type);
         var numbers = ChartNumbers.FromRecords(table, group_by, calculation, Lines(values), top, kind == ChartKind.Scatter, out var report);
         if (instead_of == 0) return $"Inserted as chart {Insert(kind, title, numbers, after, at_end)}: {report}";

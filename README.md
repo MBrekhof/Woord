@@ -9,16 +9,18 @@ WinForms and DevExpress 26.2.
 
 - **Chat about the document.** The assistant reads the open document and changes it when you ask. Every change is one step in
   Undo. Select text and right-click it to proofread, translate, summarize or rewrite it.
-- **Charts.** "Make a bar chart of the table under Results", or "a pie chart of the number of customers per city" from the data
-  of the mail merge. It becomes a real Word chart, and the chat can change it: another type, another title, leave something out.
+- **Charts.** "Make a bar chart of the table under Results", or "a pie chart of the number of customers per city" from your
+  own data. It becomes a real Word chart, and the chat can change it: another type, another title, leave something out.
 - **AI images.** "Put a picture of a harbour at dawn under the first heading." You read and correct the description, have the picture
   made, and insert it or have another one made. This needs an image model of Google, OpenAI or xAI.
 - **Your choice of model.** OpenAI, Anthropic, Google, Mistral, DeepSeek, Groq, xAI, Cohere, OpenRouter, or a server of your
   own such as Ollama or LM Studio.
 - **MCP servers.** Give the chat extra tools to look things up outside the document. Woord shows what a tool is about to send
   and asks first.
-- **Mail merge.** Take the records from a CSV file, SQL Server, PostgreSQL or SQLite, and browse through the letters. The
-  result is one Word document or PDF, or a file per record.
+- **Data.** Keep a list of sources on the **Data** page: CSV files and queries on SQL Server, PostgreSQL or SQLite. Choose one to use its
+  records in a mail merge or a chart, or put them in the document as a table.
+- **Mail merge.** Browse through the letters with the records of a source filled in. The result is one Word document or PDF, or a file
+  per record.
 - **PDF.** Export to PDF, or open a PDF as an editable document. Scanned pages are read with OCR on your own computer.
 - **Excel.** Workbooks open in a window of their own.
 - **Macros in C#.** Write one yourself on the **Macros** page, or ask the chat for one. The chat can only show you a macro; it
