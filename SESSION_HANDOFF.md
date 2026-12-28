@@ -1,6 +1,6 @@
 # Session handoff, 2026-12-28
 
-Everything is on `master` and pushed; no card is in progress. All 661 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
+Everything is on `master` and pushed; no card is in progress. All 661 tests passed after DATA-003; for MACRO-004, which changes no code of the app, only the macro and XAF tests ran (119, all pass). The branches `feature/ai-mailmerge-pdf` and `feature/macros`
 are merged and hold nothing extra. `Woord/Properties/` (a ClickOnce publish profile of Visual Studio) is not in git, and not needed since INST-001.
 
 Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card that changes the app, `install.ps1` upgrades it; Woord has to be closed.
@@ -8,7 +8,7 @@ Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card 
 ## Next
 
 Of the cards that Martin approved on 2026-12-27 only DOC-003 is left; the rest is on the board. New on 2026-12-28, from Martin: MACRO-003 (a debugger in the macro window, with three
-open questions for him) and MACRO-004 (an example in the macro guide that reads from an XAF application).
+open questions for him).
 
 **DOC-003**, screenshots in the README, asked by Martin: the chart is in. The picture waits for a document of Martin with an AI picture in it, at
 `docs/images/ai-picture.docx` (not to be committed).
@@ -47,6 +47,7 @@ open questions for him) and MACRO-004 (an example in the macro guide that reads 
 | AI-006 | the commit "AI-006: The chat leaves a protected document alone" | Its tools changed a document in which the user could not type |
 | CHART-003 | the commit "CHART-003: Columns and bars start at 0" | They started just below the lowest value, so a small difference looked large |
 | DATA-003 | the commit "DATA-003: An XAF application as data source" | Records of an entity by way of the Web API of XAF, with a login and a filter in OData |
+| MACRO-004 | the commit "MACRO-004: Example that reads from an XAF application" | A tenth example in the macro guide, with a hidden password, and three rules |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
 message by mistake; the commit after it has the right text.

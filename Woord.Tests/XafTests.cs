@@ -10,12 +10,12 @@ namespace Woord.Tests;
 /// <summary>Records from the Web API of an XAF application. The answers are those of the MainDemo of DevExpress 26.2.3.</summary>
 public sealed class XafTests
 {
-    const string Secret = "Se cret&1", Token = "eyJhbGciOi.eyJ1c2Vy.c2ln-_x";
+    internal const string Secret = "Se cret&1", Token = "eyJhbGciOi.eyJ1c2Vy.c2ln-_x";
 
-    sealed record Reply(int Status, string Body = "", string Type = "application/json; odata.metadata=minimal; charset=utf-8", string? Location = null, bool Silent = false);
+    internal sealed record Reply(int Status, string Body = "", string Type = "application/json; odata.metadata=minimal; charset=utf-8", string? Location = null, bool Silent = false);
 
     /// <summary>An application on this computer. It signs in Sam, unless the test does that itself.</summary>
-    sealed class FakeXaf : IDisposable
+    internal sealed class FakeXaf : IDisposable
     {
         readonly HttpListener listener = new();
         readonly Func<string, Reply> answer;
@@ -61,7 +61,7 @@ public sealed class XafTests
         public void Dispose() => listener.Close();
     }
 
-    static Reply Records(string records, string more = "") => new(200, $$"""{"@odata.context":"http://x/api/odata/$metadata#Employee"{{more}},"value":[{{records}}]}""");
+    internal static Reply Records(string records, string more = "") => new(200, $$"""{"@odata.context":"http://x/api/odata/$metadata#Employee"{{more}},"value":[{{records}}]}""");
     static Reply Error(string message) => new(400, $$$$"""{"error":{"code":"","message":"{{{{message}}}}","details":[],"innererror":{"stacktrace":"at Inside()"}}}""");
 
     static async Task<DataTable> Read(FakeXaf server, string filter = "", int limit = int.MaxValue, string entity = "Employee", string path = "")

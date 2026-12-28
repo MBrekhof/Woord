@@ -28,3 +28,4 @@
 | AI-003 | 1 implementation | 0/1/1 | 0 / 1, 1 accepted risk | 490 s, 229,486 tokens without cached input | no | Nothing to change; confirmed in the source that tracked changes and undo work as before |
 | AI-006 | 1 implementation | 0/1/1 | 1 / 0, 1 accepted risk | 262 s, 161,832 tokens without cached input | no | A document of which only the formatting is locked would have been refused |
 | DATA-003 | 1 plan, 1 implementation, 1 blind | 9/4/1, 2/5/1, 0/2/4 | 25 / 2, 4 accepted risk (parts of a finding counted apart) | 1373 s, 561,609 tokens without cached input of Gemini | yes | The password of an XAF application would have been saved with a source that had become a CSV file |
+| MACRO-004 | 1 implementation | 0/6/1 | 5 / 1, 1 accepted risk (one of the taken differently) | 356 s, 131,016 tokens without cached input | no | The example would have followed a redirect and taken the password to another server |

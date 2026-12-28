@@ -1,6 +1,8 @@
 using System.Data;
 using System.Drawing;
 using System.Text.RegularExpressions;
+using System.Windows.Forms;
+using DevExpress.XtraEditors;
 using DevExpress.XtraRichEdit;
 using DevExpress.XtraRichEdit.API.Native;
 using Woord.Macros;
@@ -62,7 +64,8 @@ public class MacroGuideTests
             Assert.Equal(["Name", "City", "Ann", "Delft", "Bob", "Ghent"], table.Rows.SelectMany(r => r.Cells).Select(c => editor.Document.GetText(c.ContentRange).Trim()));
         },
         ["Fill in a template"] = (_, _) => { }, // asks the user, so it is only compiled
-        ["Save a PDF with the date beside the document"] = (_, output) => Assert.Equal("Save the document first.", output)
+        ["Save a PDF with the date beside the document"] = (_, output) => Assert.Equal("Save the document first.", output),
+        ["Read records from an XAF application"] = (_, _) => { } // asks for a password; run below
     };
 
     public static TheoryData<string> Names => [.. Examples.Keys.Union(Expected.Keys)];
@@ -104,5 +107,80 @@ public class MacroGuideTests
             Assert.Contains("is already there", (await MacroTests.Run(editor, code)).Output);
         }
         finally { Directory.Delete(folder, true); }
+    });
+
+    /// <summary>Answers the next input box as a user would: null is Cancel. A box that shows the password is cancelled too.</summary>
+    static void Answer(string? text)
+    {
+        var timer = new System.Windows.Forms.Timer { Interval = 50 };
+        timer.Tick += (_, _) =>
+        {
+            XtraInputBoxForm? box;
+            try { box = Application.OpenForms.OfType<XtraInputBoxForm>().FirstOrDefault(); }
+            catch (InvalidOperationException) { return; } // a test in another thread opened or closed a window just now
+            if (box == null) return;
+            timer.Dispose();
+            // Always an answer, or the test would wait for ever.
+            var hidden = All(box).OfType<TextEdit>().FirstOrDefault(e => e.Properties.UseSystemPasswordChar);
+            if (hidden != null) hidden.Text = text;
+            box.DialogResult = text != null && hidden != null ? DialogResult.OK : DialogResult.Cancel;
+        };
+        timer.Start();
+    }
+
+    static IEnumerable<Control> All(Control control) => control.Controls.Cast<Control>().SelectMany(c => All(c).Prepend(c));
+
+    [Fact]
+    public void An_example_that_reads_from_an_XAF_application_does() => MacroTests.With(async editor =>
+    {
+        using var server = new XafTests.FakeXaf(_ => XafTests.Records("""{"FullName":"Ann Smit","Email":"ann@example.com"},{"FullName":"Bob Jansen","Email":null}"""));
+        const string Address = "\"https://localhost:44319\"";
+        var example = Examples["Read records from an XAF application"];
+        Assert.Contains(Address, example);
+        string At(string address) => example.Replace(Address, $"\"{address}\"");
+        var code = At(server.Url + "hr"); // without a slash at the end
+
+        Answer(null);
+        Assert.Equal(new("", null, false, false), await MacroTests.Run(editor, code));
+        Assert.Empty(server.Requests);
+
+        Answer("wrong");
+        var result = await MacroTests.Run(editor, code);
+        Assert.Contains("401", result.Problem!.Message);
+        Assert.Contains("EnsureSuccessStatusCode", code.Split('\n')[result.Problem.Line - 1]);
+        Assert.Equal(MacroTests.Start, MacroTests.Lines(editor));
+
+        Answer(XafTests.Secret);
+        result = await MacroTests.Run(editor, code);
+        Assert.Equal((null, "2 employees"), (result.Problem, result.Output.Trim()));
+        Assert.Equal(MacroTests.Start + "Ann Smit, ann@example.com|Bob Jansen, ", MacroTests.Lines(editor));
+        Assert.Equal(("GET", "/hr/api/odata/Employee?$select=FullName,Email&$orderby=FullName", "Bearer " + XafTests.Token, ""), server.Requests[^1]);
+        editor.Undo();
+        Assert.Equal(MacroTests.Start, MacroTests.Lines(editor));
+
+        // An application without a password, and one that sends the login elsewhere.
+        using var open = new XafTests.FakeXaf(_ => XafTests.Records("")) { Login = _ => new(200, XafTests.Token, "text/plain") };
+        Answer("");
+        Assert.Equal("0 employees", (await MacroTests.Run(editor, At(open.Url))).Output.Trim());
+        Assert.Contains("\"password\":\"\"", open.Requests[0].Body);
+
+        using var away = new XafTests.FakeXaf(_ => XafTests.Records("")) { Login = _ => new(307, Location: open.Url + "api/Authentication/Authenticate") };
+        Answer(XafTests.Secret);
+        Assert.Contains("307", (await MacroTests.Run(editor, At(away.Url))).Problem!.Message);
+        Assert.Equal((1, 2), (away.Requests.Count, open.Requests.Count));
+    });
+
+    /// <summary>What the rules of the guide say about the compiler.</summary>
+    [Fact]
+    public void The_rules_about_the_compiler_hold() => MacroTests.With(async editor =>
+    {
+        Assert.Contains(Macro.Check("using var stream = new MemoryStream();", MacroTests.Path), p => p.Message.Contains("; expected"));
+        Assert.Empty(Macro.Check("using (var one = new MemoryStream()) { using var two = new MemoryStream(); }", MacroTests.Path));
+
+        using var server = new XafTests.FakeXaf(_ => new(200, "[1,2]"));
+        var code = $"using System.Net.Http.Json;\nvar http = new System.Net.Http.HttpClient();\nawait http.PostAsJsonAsync(\"{server.Url}\", 1);\nPrint((await http.GetFromJsonAsync<int[]>(\"{server.Url}\")).Length);";
+        Assert.NotEmpty(Macro.Check(code, MacroTests.Path));
+        var result = await MacroTests.Run(editor, "#r \"System.Net.Http.Json\"\n" + code);
+        Assert.Equal((null, "2"), (result.Problem, result.Output.Trim()));
     });
 }

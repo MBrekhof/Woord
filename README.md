@@ -92,8 +92,8 @@ format.Bold = true;
 Document.EndUpdateCharacters(format);
 ```
 
-[docs/macros.md](docs/macros.md) explains what a macro can use and which mistakes to avoid. It has nine examples to copy, among
-them page numbers, tidying up spaces, marking words and filling in a template.
+[docs/macros.md](docs/macros.md) explains what a macro can use and which mistakes to avoid. It has ten examples to copy, among
+them page numbers, tidying up spaces, filling in a template and reading records from an XAF application.
 
 A macro can do everything that you can do on your computer, so read one that you did not write before you run it. Macros are
 files in `%APPDATA%\Woord\Macros`, never part of a document. The window to write them in needs the WebView2 Runtime, which comes

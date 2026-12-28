@@ -59,6 +59,12 @@ All that `Document` can do is in the DevExpress documentation, under
 - **`Records` can be `null`.** Check that first in a macro that needs mail merge data.
 - **Wait for what you start.** Put `await` before a task. Without it the task goes on after the macro, and what it changes is not in
   the same Undo step.
+- **`using var` only works between braces.** Elsewhere the macro does not run: "; expected". Write
+  `using (var file = File.CreateText(path)) { ... }` there, so that the file is closed.
+- **Keep passwords out of a macro.** It is a plain text file. Ask for the password, as in
+  [this example](#read-records-from-an-xaf-application).
+- **`PostAsJsonAsync` and `GetFromJsonAsync` need a reference.** Put `#r "System.Net.Http.Json"` on the first line, and
+  `using System.Net.Http.Json;` below it. The chat may not write `#r`, so its macros do without them.
 
 ## When something goes wrong
 
@@ -232,3 +238,37 @@ if (File.Exists(pdf))
 Editor.ExportToPdf(pdf);
 Print($"Saved {pdf}");
 ```
+
+### Read records from an XAF application
+
+```csharp
+// Signs in to the Web API and adds a line for every employee. Change the address, the user, the entity and the fields.
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using DevExpress.XtraEditors;
+
+var address = "https://localhost:44319";
+var userName = "Sam";
+
+var edit = new TextEdit();
+edit.Properties.UseSystemPasswordChar = true; // so that nobody can read it
+var password = XtraInputBox.Show(new XtraInputBoxArgs { Caption = "Sign in", Prompt = $"Password of {userName}", Editor = edit, DefaultResponse = "" }) as string;
+if (password == null) return; // Cancel
+
+// No redirects: the password goes to this address and nowhere else.
+var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = new Uri(address.TrimEnd('/') + "/") };
+var login = await http.PostAsync("api/Authentication/Authenticate",
+    new StringContent(JsonSerializer.Serialize(new { userName, password }), Encoding.UTF8, "application/json"));
+login.EnsureSuccessStatusCode(); // stops here when the password is wrong
+http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await login.Content.ReadAsStringAsync());
+
+var answer = JsonDocument.Parse(await http.GetStringAsync("api/odata/Employee?$select=FullName,Email&$orderby=FullName"));
+var employees = answer.RootElement.GetProperty("value").EnumerateArray().ToList();
+foreach (var employee in employees)
+    Document.AppendText($"{employee.GetProperty("FullName")}, {employee.GetProperty("Email")}\n");
+Print($"{employees.Count} employees");
+```
+
+You do not need a macro to use such records in a mail merge, a chart or a table: choose *XAF application* under **Sources** on the
+**Data** page. A macro is for what that cannot do, or for another API.
