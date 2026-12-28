@@ -86,11 +86,12 @@ public sealed partial class XafApi(string address, string userName, string passw
                 cancellation.ThrowIfCancellationRequested();
                 if (records.Count >= limit) break;
                 if (record.ValueKind != JsonValueKind.Object) throw Unreadable();
-                records.Add(record);
+                try { records.Add(record); }
+                catch (InvalidOperationException) { throw Unreadable(); } // a text with half an emoji in it
             }
             if (records.Count >= limit || Link(json.RootElement, "") is not { } link) return records.ToTable();
             // The server can call itself by another name than the user does, so of its link only the query counts. That is all there is to it when it is about the same entity.
-            if (!Uri.TryCreate(page, link, out var next) || !next.AbsolutePath.EndsWith("/api/odata/" + entity, StringComparison.OrdinalIgnoreCase) || next.Query.Length < 2 || !seen.Add(Uri.UnescapeDataString(next.Query)))
+            if (!Uri.TryCreate(page, link, out var next) || !Uri.UnescapeDataString(next.AbsolutePath).EndsWith("/api/odata/" + entity, StringComparison.OrdinalIgnoreCase) || next.Query.Length < 2 || !seen.Add(Uri.UnescapeDataString(next.Query)))
                 throw new XafException($"The server gives {entity} in parts, in a way that Woord does not know.");
             query = next.Query;
         }
@@ -150,7 +151,7 @@ public sealed partial class XafApi(string address, string userName, string passw
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
             if ((int)response.StatusCode is >= 300 and < 400)
             {
-                var place = response.Headers.Location is { } location && Uri.TryCreate(request.RequestUri, location, out var there) && there.Scheme.StartsWith("http") && !HasSecret(Uri.UnescapeDataString(there.AbsolutePath)) ? " to " + Shorten(there.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped)) : " elsewhere";
+                var place = response.Headers.Location is { } location && Uri.TryCreate(request.RequestUri, location, out var there) && there.Scheme.StartsWith("http") && !HasSecret(Uri.UnescapeDataString(there.Host + there.AbsolutePath)) ? " to " + Shorten(there.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped)) : " elsewhere";
                 throw new XafException($"{root.Host} sends Woord{place}, and a password does not go along. If that is the right place, fill in that address.");
             }
             using var data = new MemoryStream();
@@ -164,8 +165,8 @@ public sealed partial class XafApi(string address, string userName, string passw
             return new(response.StatusCode, response.Content.Headers.ContentType?.MediaType ?? "", data.ToArray());
         }
         // The reason is inside: a certificate that Windows does not trust, or a server that only knows http.
-        catch (HttpRequestException e) when (e.HttpRequestError == HttpRequestError.SecureConnectionError) { throw new XafException($"There is no secure connection with {root.Host}. {(e.InnerException ?? e).Message}"); }
-        catch (HttpRequestException e) { throw new XafException($"{root.Host} cannot be reached. {e.Message}"); }
+        catch (HttpRequestException e) when (e.HttpRequestError == HttpRequestError.SecureConnectionError) { throw new XafException($"There is no secure connection with {root.Host}. {Safe((e.InnerException ?? e).Message)}"); }
+        catch (HttpRequestException e) { throw new XafException($"{root.Host} cannot be reached. {Safe(e.Message)}"); }
         catch (Exception e) when (e is IOException or InvalidDataException) { throw new XafException($"The connection with {root.Host} was lost."); }
         catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new XafException($"{root.Host} takes too long to answer."); }
     }
@@ -187,11 +188,12 @@ public sealed partial class XafApi(string address, string userName, string passw
             using var json = JsonDocument.Parse(answer.Data);
             return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object && Text(error, "message") is { Length: > 0 } text && !HasSecret(text) ? Shorten(OneLine(text)) : null;
         }
-        catch (JsonException) { return null; }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return null; }
     }
 
     /// <summary>A server can repeat what it was sent, also as it was sent: in JSON.</summary>
-    bool HasSecret(string text) => new[] { password, JsonSerializer.Serialize(password)[1..^1], token ?? "" }.Any(s => s.Length > 0 && text.Contains(s, StringComparison.Ordinal));
+    bool HasSecret(string text) => new[] { password, JsonSerializer.Serialize(password)[1..^1], token ?? "" }.Any(s => s.Length > 0 && text.Contains(s, StringComparison.OrdinalIgnoreCase)); // the name of a server is in small letters
+    string Safe(string text) => HasSecret(text) ? "" : text;
 
     /// <summary>The token and the reason of a refusal come as text, or as a string of JSON. Null for anything else, such as a page.</summary>
     static string? Plain(Answer answer)
@@ -310,7 +312,7 @@ public sealed partial class XafApi(string address, string userName, string passw
                 if (Date((string)row[column]) is not { } date) return;
                 dates.Add(date);
             }
-            foreach (var (row, date) in filled.Zip(dates)) row[column] = date.Date == default ? DBNull.Value : date; // XAF shows the year 1 as empty too
+            foreach (var (row, date) in filled.Zip(dates)) row[column] = date == default ? DBNull.Value : date; // never filled in; with a time in it, it is a time
         }
 
         /// <summary>The date and time as they are written. The offset is that of the server, and there the application shows them so.</summary>

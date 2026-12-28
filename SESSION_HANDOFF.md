@@ -1,6 +1,6 @@
 # Session handoff, 2026-12-28
 
-Everything is on `master` and pushed; no card is in progress. All 659 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
+Everything is on `master` and pushed; no card is in progress. All 661 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
 are merged and hold nothing extra. `Woord/Properties/` (a ClickOnce publish profile of Visual Studio) is not in git, and not needed since INST-001.
 
 Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card that changes the app, `install.ps1` upgrades it; Woord has to be closed.
@@ -101,7 +101,8 @@ message by mistake; the commit after it has the right text.
   see `docs/reviews/2026-12-28-data-002/round-2-implementation-decisions.md`.
 - An XAF application as source, decided by Claude and open for a veto: the filter box also takes all options of OData (`$select`, `$expand`), so there is no list of fields; dates and times as the
   application shows them; of a list only the number; `http` is allowed, with a note in the window; the chat has no part in it. Tried against the MainDemo of DevExpress (EF Core). Not tried: XPO, and
-  a server that divides its answer into pages. The fixes after the second review were read by no reviewer; see `docs/reviews/2026-12-28-data-003/round-2-implementation-decisions.md`.
+  a server that divides its answer into pages. The fixes after the blind round were read by no reviewer; see `docs/reviews/2026-12-28-data-003/round-3-blind-decisions.md`.
+  Upgrade the installed copy before saving such a source: an older Woord takes the settings for damaged, starts without them and keeps them as `settings.json.damaged`.
 - Columns, bars and areas now start at 0 (CHART-003), decided by Claude and open for a veto. Charts made before stay as they are until the chat changes them.
 - A protected document (AI-006), decided by Claude and open for a veto: the chat changes nothing in it, not even in the parts that this user may edit or when it is
   protected for tracked changes only.

@@ -38,7 +38,7 @@ Against the MainDemo of DevExpress 26.2.3 (EF Core, a copy with a database in me
 - *Columns* in the order in which they appear, also those that only later records have; empty where a record has none. An object gives columns with its name in front (`Department Title`); the column
   `Department` itself, from a record without a department, goes. A collection gives the number of its items, or `50+` when the server gives only the first 50. Names with `@` or `#` are not fields.
 - *Values*: numbers as `long`, `decimal` or `double`, one kind for the whole column, or else text; true and false. A column of which every filled value is a date in the notation of OData becomes
-  `DateTime`, with the time as written, not turned into that of this computer. The year 1 is empty. Everything else is text.
+  `DateTime`, with the time as written, not turned into that of this computer. Midnight on the first day of the year 1 is empty. Everything else is text.
 - *Waiting*: 100 seconds without anything coming in, because an XAF application can take long to start. Cancel works at every moment.
 - *Errors*, in words: wrong name or password (with the text of the server), no XAF Web API at this address, no such entity, no right to it, the `error.message` of a 400 (at most 500 characters, never
   `innererror`), a server error, not reachable, certificate, too slow. Never the password or the token.

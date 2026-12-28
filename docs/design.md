@@ -247,7 +247,7 @@ The answers were measured on the MainDemo of DevExpress 26.2.3; see `docs/plans/
 - *Fields* are those of all records together: XAF leaves out what the user may not see, so records differ. What `$expand` brings in gets the name of the reference in front. A list gives its number.
 - *Kinds of values* are decided for a whole column, because JSON does not tell a date from text, and the grid cannot sort a column with several kinds of numbers. With `odata.metadata=full` the
   server tells them, in an answer that is 3 to 10 times as large.
-- *Dates* are the time as the server writes it, without its offset: that is the one that the application shows. The year 1 is empty.
+- *Dates* are the time as the server writes it, without its offset: that is the one that the application shows. Midnight on the first day of the year 1 is empty.
 - *The first 100* for a preview is what the template of XAF allows (`EnableQueryFeatures(100)`). When an application allows fewer, Woord asks for all of them and shows the first.
 - *Not covered.* Other logins, services that are not XAF, and the captions of fields and enums. The chat has no part in this source: it writes SQL.
 

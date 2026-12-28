@@ -157,6 +157,9 @@ public sealed class XafTests
         using (var repeats = new FakeXaf(_ => new(302, Location: other.Url + "Se%20cret&1/" + Token)))
             Assert.Contains("sends Woord elsewhere, and", await Fails(repeats));
 
+        using (var host = new FakeXaf(_ => new(302, Location: "http://" + Token + ".example/")))
+            Assert.Contains("sends Woord elsewhere, and", await Fails(host));
+
         // The next page: the query of the link, at the address of the source.
         using var pages = new FakeXaf(address => address.Contains("skip") ? Records("""{"Name":"Bob"}""") : Records("""{"Name":"Ann"}""", $",\"@odata.nextLink\":\"{other.Url}api/odata/Employee?$skip=1\""));
         Assert.Equal(["Ann", "Bob"], Column(await Read(pages), "Name"));
@@ -225,6 +228,9 @@ public sealed class XafTests
             Assert.Equal([1L, 2L, 3L], Column(await Read(server, "x"), "N"));
             Assert.Single(server.Requests, r => r.Method == "POST");
         }
+        using (var accent = new FakeXaf(address => address.Contains("skip") ? Records("""{"N":2}""") : Records("""{"N":1}""", ",\"@odata.nextLink\":\"Pati%C3%ABnt?$skip=1\"")))
+        using (var xaf = new XafApi(accent.Url, "Sam", Secret))
+            Assert.Equal([1L, 2L], Column(await xaf.ReadAsync("Pati\u00EBnt", ""), "N"));
         // Rather an error than the wrong records.
         foreach (var link in new[] { "Employee/page/2", "Employee/page/2?size=50", "Employee", "Employee?$filter=x", "Paycheck?$skip=1", "http://", "/api/odata/Page2/Employee?$skip=1", "/api/odata/Department(1)/Employee?$skip=1" })
         {
@@ -248,6 +254,8 @@ public sealed class XafTests
     [InlineData(400, "{\"error\":{\"message\":\"Wrong: Bearer " + Token + "\"}}", "does not give Employee (400).")]
     [InlineData(200, "<html>", "an answer that Woord cannot read")]
     [InlineData(200, "[]", "an answer that Woord cannot read")]
+    [InlineData(200, "{\"value\":[{\"Note\":\"abc\\ud83d\"}]}", "an answer that Woord cannot read")]
+    [InlineData(400, "{\"error\":{\"message\":\"abc\\ud83d\"}}", "does not give Employee (400).")]
     [InlineData(200, """{"value":[1]}""", "an answer that Woord cannot read")]
     public async Task Says_what_is_wrong(int status, string body, string message)
     {
@@ -331,6 +339,8 @@ public sealed class XafTests
         Assert.Equal(["2026-12-31", "soon"], Column(table, "Text"));
         Assert.Equal(["2026-13-01", "2026-01-01"], Column(table, "Code"));
         Assert.Equal(["", ""], Column(table, "Empty"));
+        // Only a time: that is not empty.
+        Assert.Equal([new DateTime(1, 1, 1, 8, 30, 0)], Column(await Table("""{"Start":"0001-01-01T08:30:00+01:00"}"""), "Start"));
     }
 
     // ---------------------------------------------------------------- the source and its window

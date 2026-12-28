@@ -27,4 +27,4 @@
 | CHART-003 | 1 implementation | 1/4/1 | 3 / 2, 1 accepted risk | 419 s, 245,711 tokens without cached input | no | A chart with a fixed maximum below 0 would have crashed while drawing |
 | AI-003 | 1 implementation | 0/1/1 | 0 / 1, 1 accepted risk | 490 s, 229,486 tokens without cached input | no | Nothing to change; confirmed in the source that tracked changes and undo work as before |
 | AI-006 | 1 implementation | 0/1/1 | 1 / 0, 1 accepted risk | 262 s, 161,832 tokens without cached input | no | A document of which only the formatting is locked would have been refused |
-| DATA-003 | 1 plan, 1 implementation | 9/4/1, 2/5/1 | 21 / 2, 2 accepted risk (parts of a finding counted apart) | 1134 s, 399,659 tokens without cached input | no | The password of an XAF application would have been saved with a source that had become a CSV file |
+| DATA-003 | 1 plan, 1 implementation, 1 blind | 9/4/1, 2/5/1, 0/2/4 | 25 / 2, 4 accepted risk (parts of a finding counted apart) | 1373 s, 561,609 tokens without cached input of Gemini | yes | The password of an XAF application would have been saved with a source that had become a CSV file |
