@@ -240,7 +240,6 @@
             toggleTrackChangesBarItem1 = new DevExpress.XtraRichEdit.UI.ToggleTrackChangesBarItem();
             changeDisplayForReviewModeItem1 = new DevExpress.XtraRichEdit.UI.ChangeDisplayForReviewModeItem();
             showMarkupSubItem1 = new DevExpress.XtraRichEdit.UI.ShowMarkupSubItem();
-            reviewingPaneItem1 = new DevExpress.XtraRichEdit.UI.ReviewingPaneItem();
             displayForReviewModeComboBox1 = new DevExpress.XtraRichEdit.UI.DisplayForReviewModeComboBox();
             documentChangesRibbonPageGroup1 = new DevExpress.XtraRichEdit.UI.DocumentChangesRibbonPageGroup();
             acceptAndMoveToNextSubItem1 = new DevExpress.XtraRichEdit.UI.AcceptAndMoveToNextSubItem();
@@ -599,7 +598,6 @@
             toggleTrackChangesBarItem1,
             changeDisplayForReviewModeItem1,
             showMarkupSubItem1,
-            reviewingPaneItem1,
             acceptAndMoveToNextSubItem1,
             rejectAndMoveToNextSubItem1,
             previousChangeItem1,
@@ -1098,7 +1096,6 @@
             richEditBarController1.BarItems.Add(toggleTrackChangesBarItem1);
             richEditBarController1.BarItems.Add(changeDisplayForReviewModeItem1);
             richEditBarController1.BarItems.Add(showMarkupSubItem1);
-            richEditBarController1.BarItems.Add(reviewingPaneItem1);
             richEditBarController1.BarItems.Add(acceptAndMoveToNextSubItem1);
             richEditBarController1.BarItems.Add(rejectAndMoveToNextSubItem1);
             richEditBarController1.BarItems.Add(previousChangeItem1);
@@ -2299,7 +2296,6 @@
             documentTrackingRibbonPageGroup1.ItemLinks.Add(toggleTrackChangesBarItem1, "G");
             documentTrackingRibbonPageGroup1.ItemLinks.Add(changeDisplayForReviewModeItem1, "TD");
             documentTrackingRibbonPageGroup1.ItemLinks.Add(showMarkupSubItem1, "TM");
-            documentTrackingRibbonPageGroup1.ItemLinks.Add(reviewingPaneItem1);
             documentTrackingRibbonPageGroup1.Name = "documentTrackingRibbonPageGroup1";
             // 
             // toggleTrackChangesBarItem1
@@ -2329,11 +2325,6 @@
             showMarkupSubItem1.Id = 198;
             showMarkupSubItem1.Name = "showMarkupSubItem1";
             showMarkupSubItem1.RibbonStyle = DevExpress.XtraBars.Ribbon.RibbonItemStyles.SmallWithText;
-            // 
-            // reviewingPaneItem1
-            // 
-            reviewingPaneItem1.Id = 199;
-            reviewingPaneItem1.Name = "reviewingPaneItem1";
             // 
             // displayForReviewModeComboBox1
             // 
@@ -3741,7 +3732,6 @@
         private DevExpress.XtraRichEdit.UI.ChangeDisplayForReviewModeItem changeDisplayForReviewModeItem1;
         private DevExpress.XtraRichEdit.UI.DisplayForReviewModeComboBox displayForReviewModeComboBox1;
         private DevExpress.XtraRichEdit.UI.ShowMarkupSubItem showMarkupSubItem1;
-        private DevExpress.XtraRichEdit.UI.ReviewingPaneItem reviewingPaneItem1;
         private DevExpress.XtraRichEdit.UI.AcceptAndMoveToNextSubItem acceptAndMoveToNextSubItem1;
         private DevExpress.XtraRichEdit.UI.RejectAndMoveToNextSubItem rejectAndMoveToNextSubItem1;
         private DevExpress.XtraRichEdit.UI.PreviousChangeItem previousChangeItem1;

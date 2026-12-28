@@ -69,8 +69,7 @@ message by mistake; the commit after it has the right text.
 - The dialogs were checked at a simulated 200%, not on a real screen above 100%.
 - The chat works with a real Claude key: Martin had it write a letter. Not tried: a real npm or web MCP server, or a workbook
   with macros.
-- Follow-ups on the board: PDF-002 (signature written through typed text), AI-003 (merge field in bold), MAIL-002, AI-002, APP-003 (the button
-  Reviewing Pane does nothing, unverified).
+- Follow-ups on the board: PDF-002 (signature written through typed text), AI-003 (merge field in bold), MAIL-002, AI-002.
 - The safe save was not tried on a network share, a USB stick, OneDrive or a disk that is really full. About ten lines changed after its last
   review; see `docs/reviews/2026-12-27-xls-002/round-2-implementation-decisions.md`.
 - Autosave, decided by Claude and open for a veto: a copy every minute, without a setting; workbooks as well; the window stands still while a
@@ -91,6 +90,7 @@ message by mistake; the commit after it has the right text.
 - Photos, decided by Claude and open for a veto: only photos that may be used commercially and changed; always a credit line; no tool for the chat, which only points
   to the button. Not tried: a CMYK photo. The fixes after the second review were read by no reviewer; see
   `docs/reviews/2026-12-28-img-002/round-2-implementation-decisions.md`.
+- The button Reviewing Pane on the Review page is gone, because it did nothing (APP-003). Decided by Claude and open for a veto; the pane itself would be a new feature.
 - For Martin: which icon? `docs/icons/sheet.png` shows A to D; C is in now. For another one: copy its svg over `Woord/Woord.svg` and make `Woord.ico` of
   it (16 to 256 pixels). The smaller windows, such as Data sources, still have the default icon of .NET.
 - For Martin: may the two bugs of tracked changes (below) be reported to DevExpress?
