@@ -40,7 +40,8 @@ this is the owner's standing rule for app credentials.
 **D3. Chat panel.** A panel on the right built from native controls (a read-only RichEditControl for the conversation, a
 MemoEdit for input), not `AIChatControl`: that one needs BlazorWebView, the WebView2 runtime and the Razor SDK. The model
 does not get the document by itself: it reads it through tools (`DocumentTools`: read in parts, read selection, replace
-text, replace selection, insert, list merge fields; charts in D11, pictures in D12), run by `FunctionInvokingChatClient`. Every edit is one undo step.
+text, replace selection, insert, list merge fields; charts in D11, pictures in D12), run by `FunctionInvokingChatClient`. Every edit is one undo step. A protected
+document is only read: the document API of DevExpress looks at no protection, so `OnUiThread` does.
 Edits need no approval, because Undo takes them back. Answers and inserted text are Markdown, turned into real formatting
 by `Markdown` (Markdig to HTML to `InsertHtmlText`). Pictures and raw HTML are left out: the editor downloads a picture
 at once, and its address could carry document text to a stranger. Document text counts as untrusted in the instructions.

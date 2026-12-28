@@ -24,24 +24,24 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
 
     public IEnumerable<AIFunction> Functions() =>
     [
-        Create(ReadDocument, "read_document", "Reads the document as numbered paragraphs, headings marked with # and list items with -. A chart shows as [chart 1: type, title]. Those marks and the numbers are not part of the text. Long documents come in parts."),
-        Create(ReadSelection, "read_selection", "Reads the text the user has selected."),
+        Create(ReadDocument, "read_document", "Reads the document as numbered paragraphs, headings marked with # and list items with -. A chart shows as [chart 1: type, title]. Those marks and the numbers are not part of the text. Long documents come in parts.", reads: true),
+        Create(ReadSelection, "read_selection", "Reads the text the user has selected.", reads: true),
         Create(ReplaceText, "replace_text", "Replaces a piece of text in the document. The text to find must match exactly, capitals included. Keeps the formatting of the text it replaces, unless the new text is Markdown."),
         Create(ReplaceSelection, "replace_selection", "Replaces the text the user has selected."),
         Create(InsertText, "insert_text", "Inserts new text in the document, as new paragraphs after an existing one or at the cursor."),
-        Create(ListMergeFields, "list_merge_fields", "Lists the columns of the CSV or database data that the user has chosen, for insert_data_chart and as mail merge fields. In inserted text, {{Name}} becomes a merge field."),
+        Create(ListMergeFields, "list_merge_fields", "Lists the columns of the CSV or database data that the user has chosen, for insert_data_chart and as mail merge fields. In inserted text, {{Name}} becomes a merge field.", reads: true),
         Create(InsertChart, "insert_chart", "Puts a chart in the document from numbers that you give: those of a table or text in the document, or of the user. Read them first and never make them up. Afterwards list the numbers you used in your answer."),
         Create(InsertDataChart, "insert_data_chart", "Puts a chart in the document from the CSV or database data that the user has chosen. Woord calculates the numbers from the rows; you only choose the columns and do not get to see the values."),
         Create(ChangeChart, "change_chart", "Changes a chart in the document: its type, its title, taking out groups or series by name, or all its numbers."),
         .. image == null ? (AIFunction[])[] : [Create(InsertImage, "insert_image", "Has an image model make a picture and puts it in the document. Only when the user asks for a picture; for numbers use a chart. The user first gets to see the description, can change it, and decides about the picture.")],
         .. databases == null ? (AIFunction[])[] :
         [
-            Create(ListTables, "list_tables", "Lists the tables and columns of a database that the user has set up on the Data page. Only their names and types, never records. Without a source it gives the names of the databases when there are more."),
+            Create(ListTables, "list_tables", "Lists the tables and columns of a database that the user has set up on the Data page. Only their names and types, never records. Without a source it gives the names of the databases when there are more.", reads: true),
             Create(AskData, "ask_data", "For a question about what is in such a database. Shows your query to the user, who can change it, runs it, and decides whether the answer goes in the document as a table or a chart. You do not get to see the records. Call list_tables first.")
         ]
     ];
 
-    AIFunction Create(Delegate method, string name, string description) => new OnUiThread(AIFunctionFactory.Create(method, name, description), editor);
+    AIFunction Create(Delegate method, string name, string description, bool reads = false) => new OnUiThread(AIFunctionFactory.Create(method, name, description), editor, reads);
 
     string ReadDocument([Description("Number of the first paragraph to read")] int first = 1)
     {
@@ -439,12 +439,15 @@ public sealed partial class DocumentTools(RichEditControl editor, Func<DataTable
     static extern DevExpress.XtraRichEdit.Model.DocumentTrackChangesOptions TrackingOf(DevExpress.XtraRichEdit.Model.DocumentModel model);
 
     /// <summary>Tool calls arrive on a worker thread; the editor belongs to the thread of its window.</summary>
-    sealed class OnUiThread(AIFunction inner, Control control) : DelegatingAIFunction(inner)
+    sealed class OnUiThread(AIFunction inner, RichEditControl control, bool reads) : DelegatingAIFunction(inner)
     {
         protected override async ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken) =>
             await control.InvokeAsync(async _ =>
             {
                 cancellationToken.ThrowIfCancellationRequested(); // Stop may have come while this call was waiting its turn
+                // DevExpress stops only the keyboard: its document API changes a protected document as well.
+                // None: only the formatting is locked, and then the user can type as well.
+                if (!reads && control.Document is { IsDocumentProtected: true, ProtectionType: not DocumentProtectionType.None }) return "Error: the document is protected, so it cannot be changed. The user can stop that on the Review page.";
                 return await base.InvokeCoreAsync(arguments, cancellationToken);
             }, cancellationToken);
     }

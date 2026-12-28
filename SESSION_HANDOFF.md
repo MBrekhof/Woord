@@ -1,6 +1,6 @@
 # Session handoff, 2026-12-28
 
-Everything is on `master` and pushed; no card is in progress. All 602 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
+Everything is on `master` and pushed; no card is in progress. All 603 tests pass. The branches `feature/ai-mailmerge-pdf` and `feature/macros`
 are merged and hold nothing extra. `Woord/Properties/` (a ClickOnce publish profile of Visual Studio) is not in git, and not needed since INST-001.
 
 Martin uses the installed Woord (`%LOCALAPPDATA%\Programs\Woord`). After a card that changes the app, `install.ps1` upgrades it; Woord has to be closed.
@@ -43,6 +43,7 @@ Of the cards that Martin approved on 2026-12-27 only DOC-003 is left; the rest i
 | APP-003 | the commit "APP-003: Remove the button Reviewing Pane" | It did nothing |
 | DATA-002 | the commit "DATA-002: Ask your data" | The chat writes a query for a database, the user runs it, and the answer becomes a table or chart |
 | AI-003 | the commit "AI-003: A merge field of the chat keeps its format" | A field that the chat writes in bold is bold |
+| AI-006 | the commit "AI-006: The chat leaves a protected document alone" | Its tools changed a document in which the user could not type |
 | CHART-003 | the commit "CHART-003: Columns and bars start at 0" | They started just below the lowest value, so a small difference looked large |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
@@ -97,6 +98,8 @@ message by mistake; the commit after it has the right text.
   Excel; one more package, the SQL parser of Microsoft; *Let the chat correct it* sends only errors about the query itself; no *Save as source*. Not tried with a real model;
   see `docs/reviews/2026-12-28-data-002/round-2-implementation-decisions.md`.
 - Columns, bars and areas now start at 0 (CHART-003), decided by Claude and open for a veto. Charts made before stay as they are until the chat changes them.
+- A protected document (AI-006), decided by Claude and open for a veto: the chat changes nothing in it, not even in the parts that this user may edit or when it is
+  protected for tracked changes only.
 - For Martin: which icon? `docs/icons/sheet.png` shows A to D; C is in now. For another one: copy its svg over `Woord/Woord.svg` and make `Woord.ico` of
   it (16 to 256 pixels). The smaller windows, such as Data sources, still have the default icon of .NET.
 - For Martin: may the two bugs of tracked changes (below) be reported to DevExpress?

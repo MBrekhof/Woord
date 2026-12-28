@@ -193,6 +193,24 @@ public class DocumentToolsTests
     });
 
     [Fact]
+    public void A_protected_document_is_only_read() => With("First\r\nLast", async (editor, call) =>
+    {
+        editor.Document.Selection = editor.Document.Paragraphs[0].Range;
+        editor.Document.Protect("secret");
+        foreach (var tool in new[] { "replace_selection", "insert_text", "insert_chart", "insert_data_chart", "change_chart" })
+            Assert.StartsWith("Error: the document is protected", call(tool, null));
+        Assert.StartsWith("Error: the document is protected", call("replace_text", new { find = "First", replacement = "x" }));
+        Assert.Equal("First|Last", Lines(editor));
+        Assert.StartsWith("1: First", call("read_document", null));
+        Assert.Equal("First", call("read_selection", null));
+        editor.Document.Unprotect();
+        Assert.Equal("Replaced.", call("replace_text", new { find = "First", replacement = "x" }));
+        editor.Document.Protect("secret", DevExpress.XtraRichEdit.API.Native.DocumentProtectionType.None);
+        Assert.True(editor.Document.IsDocumentProtected);
+        Assert.Equal("Replaced.", call("replace_text", new { find = "Last", replacement = "y" }));
+    });
+
+    [Fact]
     public void A_merge_field_has_the_format_it_was_written_in() => With("", async (editor, call) =>
     {
         call("insert_text", new { text = "At **{{Name}}** and **our {{Last name}} shop**, *{{Name}}*, {{Name}} **now**.\n\n# For {{Name}}" });
