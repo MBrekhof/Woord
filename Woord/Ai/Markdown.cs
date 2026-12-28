@@ -92,9 +92,10 @@ static partial class Markdown
             // From the back, so that the positions in front stay right.
             foreach (var found in document.FindAll("{{" + name + "}}", SearchOptions.None, range).Reverse())
             {
-                var start = found.Start;
-                document.Delete(found);
-                document.Fields.Create(start, name.Any(c => !char.IsLetterOrDigit(c) && c != '_') ? $"MERGEFIELD \"{name}\"" : $"MERGEFIELD {name}").Update(); // only this one: others could change length, or load a picture from the web
+                var start = found.Start.ToInt();
+                var code = name.Any(c => !char.IsLetterOrDigit(c) && c != '_') ? $"MERGEFIELD \"{name}\"" : $"MERGEFIELD {name}";
+                document.Replace(found, code); // the code keeps the format of the text, and the field takes that of its code
+                document.Fields.Create(document.CreateRange(start, code.Length)).Update(); // only this one: others could change length, or load a picture from the web
             }
         return range;
     }

@@ -42,6 +42,7 @@ Of the cards that Martin approved on 2026-12-27 only DOC-003 is left; the rest i
 | IMG-002 | the commit "IMG-002: Photos from the web, with their credit line" | *Web Photo* on the Insert page, from Openverse |
 | APP-003 | the commit "APP-003: Remove the button Reviewing Pane" | It did nothing |
 | DATA-002 | the commit "DATA-002: Ask your data" | The chat writes a query for a database, the user runs it, and the answer becomes a table or chart |
+| AI-003 | the commit "AI-003: A merge field of the chat keeps its format" | A field that the chat writes in bold is bold |
 | CHART-003 | the commit "CHART-003: Columns and bars start at 0" | They started just below the lowest value, so a small difference looked large |
 
 `783c0b9` carries the PDF-001 message by mistake; the empty commit `2e63242` has the right text. `c18c39f` carries the MAIL-001
@@ -70,7 +71,7 @@ message by mistake; the commit after it has the right text.
 - The dialogs were checked at a simulated 200%, not on a real screen above 100%.
 - The chat works with a real Claude key: Martin had it write a letter. Not tried: a real npm or web MCP server, or a workbook
   with macros.
-- Follow-ups on the board: PDF-002 (signature written through typed text), AI-003 (merge field in bold), MAIL-002, AI-002.
+- Follow-ups on the board: PDF-002 (signature written through typed text), MAIL-002, AI-002.
 - The safe save was not tried on a network share, a USB stick, OneDrive or a disk that is really full. About ten lines changed after its last
   review; see `docs/reviews/2026-12-27-xls-002/round-2-implementation-decisions.md`.
 - Autosave, decided by Claude and open for a veto: a copy every minute, without a setting; workbooks as well; the window stands still while a

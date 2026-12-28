@@ -193,6 +193,31 @@ public class DocumentToolsTests
     });
 
     [Fact]
+    public void A_merge_field_has_the_format_it_was_written_in() => With("", async (editor, call) =>
+    {
+        call("insert_text", new { text = "At **{{Name}}** and **our {{Last name}} shop**, *{{Name}}*, {{Name}} **now**.\n\n# For {{Name}}" });
+        var document = editor.Document;
+        string Format(DevExpress.XtraRichEdit.API.Native.DocumentRange range)
+        {
+            var format = document.BeginUpdateCharacters(range);
+            try { return $"{(format.Bold == true ? "b" : "")}{(format.Italic == true ? "i" : "")}{format.FontSize}"; }
+            finally { document.EndUpdateCharacters(format); }
+        }
+        var (normal, head) = (Format(document.CreateRange(0, 2)), Format(document.CreateRange(document.Paragraphs[1].Range.Start, 3)));
+        Assert.NotEqual(normal, head);
+        string[] expected = ["b" + normal, "b" + normal, "i" + normal, normal, head];
+        Assert.Equal(expected, document.Fields.Select(f => Format(f.ResultRange)));
+        Assert.Equal(expected, document.Fields.Select(f => Format(f.CodeRange)));
+        // And with a record in it
+        editor.Options.MailMerge.DataSource = new[] { new { Name = "Anna" } };
+        editor.Options.MailMerge.ViewMergedData = true;
+        document.Fields.Update();
+        Assert.Equal("Anna", document.GetText(document.Fields[0].ResultRange));
+        Assert.Equal("b" + normal, Format(document.Fields[0].ResultRange));
+        Assert.Equal(normal, Format(document.Fields[3].ResultRange));
+    });
+
+    [Fact]
     public void Never_fetches_pictures_or_passes_html() => With("x", async (editor, call) =>
     {
         call("insert_text", new { text = "**a** ![chart](http://127.0.0.1:9/leak?secret) <img src=\"http://127.0.0.1:9/leak\"> end" });

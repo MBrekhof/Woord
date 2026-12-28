@@ -25,3 +25,4 @@
 | IMG-002 | 1 plan, 1 implementation | 5/5/1, 3/3/0 | 15 / 1, 1 accepted risk (four of the taken in part, two differently) | 1212 s, 581,662 tokens without cached input | no | A link inside the document would have got the address of the licence; and long addresses of photos would have been cut off |
 | DATA-002 | 1 plan, 1 implementation | 6/6/2, 0/3/0 | 15 / 0, 2 accepted risk (three of the taken in part) | 1067 s, 431,701 tokens without cached input | no | A query of the chat could have written a copy of a SQLite database, although the file was opened for reading only |
 | CHART-003 | 1 implementation | 1/4/1 | 3 / 2, 1 accepted risk | 419 s, 245,711 tokens without cached input | no | A chart with a fixed maximum below 0 would have crashed while drawing |
+| AI-003 | 1 implementation | 0/1/1 | 0 / 1, 1 accepted risk | 490 s, 229,486 tokens without cached input | no | Nothing to change; confirmed in the source that tracked changes and undo work as before |
